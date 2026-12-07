@@ -50,7 +50,7 @@ scipy==1.18.1
 setuptools==84.2.1
 supervision==0.30.9
 sympy==1.14.0
--e git+ssh://git@github.com/HyeonjunShin/seongju.git@5a5d6e3f460b5b4ab1ebac65e640be0e8cda665a#egg=system_shm_py
+system-shm-py @ file:///home/uon/hyeonjun/seongju
 torch==2.15.0
 torchvision==0.29.2
 tqdm==4.70.1

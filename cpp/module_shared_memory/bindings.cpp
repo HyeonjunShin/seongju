@@ -64,7 +64,7 @@ PYBIND11_MODULE(system_shm_py, m) {
 
 
     // ------------------------------------
-    // PoseBuffer
+    // PoseData
     // ------------------------------------
     py::class_<TCP>(m, "TCP")
         .def_readonly("x", &TCP::x)
@@ -107,6 +107,18 @@ PYBIND11_MODULE(system_shm_py, m) {
         .def("write", &StateBuffer::write, py::arg("state"));
 
 
+    py::class_<ObjectPose>(m, "ObjectPose")
+        .def(py::init<>())
+        .def_readwrite("sequence_id", &ObjectPose::sequence_id)
+        .def_readwrite("timestamp_image", &ObjectPose::timestamp_image)
+        .def_readwrite("timestamp_detected", &ObjectPose::timestamp_detected)
+        .def_readwrite("tracker_id", &ObjectPose::tracker_id)
+        .def_readwrite("valid", &ObjectPose::valid);
+    py::class_<ObjectBuffer>(m, "ObjectBuffer")
+        .def("read", &ObjectBuffer::read)
+        .def("write", &ObjectBuffer::write, py::arg("object_pose"));
+
+
     // ------------------------------------
     // SystemShm
     // ------------------------------------
@@ -120,6 +132,7 @@ PYBIND11_MODULE(system_shm_py, m) {
         )
         .def("pose", &SystemShm::pose, py::keep_alive<0, 1>())
         .def("state", &SystemShm::state, py::keep_alive<0, 1>())
+        .def("object", &SystemShm::object, py::keep_alive<0, 1>())
         .def(
             "camera",
             &SystemShm::camera,

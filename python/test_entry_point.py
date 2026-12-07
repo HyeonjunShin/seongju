@@ -129,7 +129,7 @@ def main():
     cam_proc = launch_camera_process(SHM_NAME, PRESET_PATH)
     robot_proc = launch_robot_process(SHM_NAME)
     cam_buf = shm.camera()
-    robot_buf = shm.robot()
+    robot_buf = shm.pose()
     combined = np.zeros((530, 1696, 3), dtype=np.uint8)
     cv2.putText(
         combined,

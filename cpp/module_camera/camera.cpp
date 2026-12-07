@@ -32,6 +32,9 @@ Camera::~Camera() {
 void Camera::start() {
     if (!started_) {
         pipe_.start(config_);
+        checkParameters();
+        checkIntrinsicParams();
+
         started_ = true;
     }
 }
