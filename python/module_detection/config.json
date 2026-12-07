@@ -1,0 +1,74 @@
+{
+  "detection_score": 0.9,
+  "occlusion_score": 0.8,
+  "source": "validation only",
+  "checkpoint": "/home/uon/Documents/Codex/2026-11-30/home-uon-hyeonjun-data-raw-data/outputs/rgb_strong_aug/strong/best.pt",
+  "checkpoint_sha256": "577f149456eb460bfc5113379ebbf5c284fff4a7a00fe90e1106248672a2a863",
+  "onnx_sha256": "d1e4e679e9e210e163d72b8e00558d66829c0ad9d2ee873714ed9d0d9b78154a",
+  "opset": 17,
+  "input": {
+    "images": "float32[1,3,384,640], RGB /255 normalized ImageNet, top-left aligned zero padding",
+    "image_hw": "int64[2] valid resized height,width before bottom/right padding"
+  },
+  "output": {
+    "boxes": "float32[N,4] xyxy in resized valid-image coordinates",
+    "scores": "float32[N]",
+    "roi_masks": "float32[N,1,28,28] probabilities",
+    "occlusion_scores": "float32[N]"
+  },
+  "max_detections": 20,
+  "raw_output_padding": "one extra final score-zero slot; rawN1..21, adapter removes padding",
+  "internal_score_threshold": 0.05,
+  "mask_threshold": 0.5,
+  "occlusion_definition": "occluded by another object/hand OR truncated at image boundary",
+  "native_keypoints": false,
+  "model_precision": "CUDA default: mixed FP16 internal graph with FP32 IO; CPU/OpenVINO default: FP32",
+  "camera_rgb_landscape": true,
+  "camera_width": 848,
+  "camera_height": 530,
+  "default_backend": "onnxruntime",
+  "recommended_device": "cuda",
+  "camera_resize": {
+    "width": 614,
+    "height": 384,
+    "padding": {
+      "top": 0,
+      "left": 0,
+      "bottom": 0,
+      "right": 26
+    },
+    "canvas_width": 640,
+    "canvas_height": 384
+  },
+  "camera_transport": {
+    "module": "system_shm_py",
+    "module_dir": "/home/uon/code/melon_segmentation/shared_memory",
+    "shm_name": "system_shm",
+    "is_owner": false,
+    "wait_timeout_ms": 30,
+    "preset": "gemini355_settings.json",
+    "input_rgb_shape": [
+      530,
+      848,
+      3
+    ],
+    "output_publishing": false
+  },
+  "recommended_cuda_model": "melon_convnext_small_fp16.onnx",
+  "fp16_onnx_sha256": "366b83ee7b5fa8c8af05fe729b9b949c6117b5e4299f6c7d868aff37cb8cd7c8",
+  "gpu_preprocessing": {
+    "model": "melon_convnext_small_fp16_rgb.onnx",
+    "sha256": "e314e27a475189c6be45f57856113414f61ac574848f28a48be764f72447d917",
+    "input": "rgb:uint8[530,848,3] HWC RGB",
+    "resized_hw": [
+      384,
+      614
+    ],
+    "canvas_hw": [
+      384,
+      640
+    ],
+    "backend": "tensorrt",
+    "automatic_default": false
+  }
+}

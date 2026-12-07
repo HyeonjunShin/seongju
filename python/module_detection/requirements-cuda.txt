@@ -1,0 +1,7 @@
+# Tested NVIDIA execution provider; extras install matching CUDA13/cuDNN runtime.
+onnxruntime-gpu[cuda,cudnn]==1.32.0
+numpy>=1.26,<3
+opencv-python>=4.8,<5
+
+# ByteTrack API used by tracking.py (removed in supervision 0.31).
+supervision==0.30.9

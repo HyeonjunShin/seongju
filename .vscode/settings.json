@@ -1,0 +1,8 @@
+{
+    // "cmake.sourceDirectory": "/home/uon/code/seongju/cpp"\
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+    "cmake.configureSettings": {
+        "Python_EXECUTABLE": "${workspaceFolder}/.venv/bin/python"
+    }
+
+}
