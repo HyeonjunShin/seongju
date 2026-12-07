@@ -24,14 +24,15 @@ int main(int argc, char* argv[]) try {
 
     // Supervisor owns the shared memory. This process only publishes robot data.
     SystemShm shm(shm_name, false, "RobotDaemon");
-    auto robotBuffer = shm.robot();
+    auto poseBuffer = shm.pose();
+    auto stateBuffer = shm.state();
     RobotUdpReceiver receiver(9000);
     std::cout << "[RobotDaemon] Listening on UDP 0.0.0.0:9000..." << std::endl;
 
     std::exception_ptr worker_error;
     std::jthread worker([&](std::stop_token stop) {
         try {
-            captureRobot(stop, robotBuffer, receiver);
+            captureRobot(stop, poseBuffer, receiver);
         } catch (...) {
             worker_error = std::current_exception();
         }

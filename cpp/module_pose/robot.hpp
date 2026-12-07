@@ -24,7 +24,7 @@ inline uint64_t pc_timestamp_us() {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-inline std::optional<RobotData> parse_rtss_packet(std::span<const uint8_t> bytes) {
+inline std::optional<PoseData> parse_rtss_packet(std::span<const uint8_t> bytes) {
     if (bytes.size() != 420) return std::nullopt;
     // memcpy avoids unaligned pointer dereferences and strict-aliasing violations.
     auto u32 = [&](size_t offset) {
@@ -36,7 +36,7 @@ inline std::optional<RobotData> parse_rtss_packet(std::span<const uint8_t> bytes
     boost::crc_32_type crc;
     crc.process_bytes(bytes.data(), 416);
     if (crc.checksum() != u32(416)) return std::nullopt;
-    RobotData result{};
+    PoseData result{};
     std::memcpy(&result.sequence_id, bytes.data()+16, 8);
     std::memcpy(&result.source_timestamp_ns, bytes.data()+24, 8);
     std::array<double, 6> joints;
@@ -86,7 +86,7 @@ public:
     uint16_t port() const { return port_; }
 };
 
-inline void captureRobot(std::stop_token stop, RobotBuffer buffer, RobotUdpReceiver &receiver) {
+inline void captureRobot(std::stop_token stop, PoseBuffer buffer, RobotUdpReceiver &receiver) {
     std::array<uint8_t, 420> bytes;
     pollfd socket{receiver.fd(), POLLIN, 0};
     while (!stop.stop_requested()) {

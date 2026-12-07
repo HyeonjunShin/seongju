@@ -62,6 +62,10 @@ PYBIND11_MODULE(system_shm_py, m) {
              py::call_guard<py::gil_scoped_release>(),
              "Wait for a newer frame; return the latest frame or None on timeout.");
 
+
+    // ------------------------------------
+    // PoseBuffer
+    // ------------------------------------
     py::class_<TCP>(m, "TCP")
         .def_readonly("x", &TCP::x)
         .def_readonly("y", &TCP::y)
@@ -78,22 +82,30 @@ PYBIND11_MODULE(system_shm_py, m) {
         .def_readonly("angle_5", &Joint::angle_5)
         .def_readonly("angle_6", &Joint::angle_6);
 
-    py::class_<RobotData>(m, "RobotData")
-        .def_readonly("sequence_id", &RobotData::sequence_id)
-        .def_readonly("source_timestamp_ns", &RobotData::source_timestamp_ns)
-        .def_readonly("timestamp_us", &RobotData::timestamp_us)
-        .def_readonly("pose", &RobotData::pose)
-        .def_readonly("joint", &RobotData::joint);
+    py::class_<PoseData>(m, "PoseData")
+        .def_readonly("sequence_id", &PoseData::sequence_id)
+        .def_readonly("source_timestamp_ns", &PoseData::source_timestamp_ns)
+        .def_readonly("timestamp_us", &PoseData::timestamp_us)
+        .def_readonly("pose", &PoseData::pose)
+        .def_readonly("joint", &PoseData::joint);
 
-    py::class_<RobotBuffer>(m, "RobotBuffer")
-        .def("read", py::overload_cast<>(&RobotBuffer::read, py::const_))
-        .def("read_history", [](const RobotBuffer &buffer) {
-            std::array<RobotData, SharedRobotSlot::NUM_SLOT> history;
+    py::class_<PoseBuffer>(m, "PoseBuffer")
+        .def("read", py::overload_cast<>(&PoseBuffer::read, py::const_))
+        .def("read_history", [](const PoseBuffer &buffer) {
+            std::array<PoseData, SharedPoseSlot::NUM_SLOT> history;
             const auto count = buffer.read(history);
-            return std::vector<RobotData>(history.begin(), history.begin()+count);
+            return std::vector<PoseData>(history.begin(), history.begin()+count);
         })
-        .def("read_nearest", &RobotBuffer::read_nearest, py::arg("timestamp_us"))
-        .def("read_at", &RobotBuffer::read_at, py::arg("timestamp_us"));
+        .def("read_nearest", &PoseBuffer::read_nearest, py::arg("timestamp_us"))
+        .def("read_at", &PoseBuffer::read_at, py::arg("timestamp_us"));
+
+    // ------------------------------------
+    // StateBuffer
+    // ------------------------------------ 
+    py::class_<StateBuffer>(m, "StateBuffer")
+        .def("read", &StateBuffer::read)
+        .def("write", &StateBuffer::write, py::arg("state"));
+
 
     // ------------------------------------
     // SystemShm
@@ -106,7 +118,8 @@ PYBIND11_MODULE(system_shm_py, m) {
             py::arg("client_name") = "PythonClient",
             py::arg("timeout_ms") = 5000
         )
-        .def("robot", &SystemShm::robot, py::keep_alive<0, 1>())
+        .def("pose", &SystemShm::pose, py::keep_alive<0, 1>())
+        .def("state", &SystemShm::state, py::keep_alive<0, 1>())
         .def(
             "camera",
             &SystemShm::camera,

@@ -7,6 +7,7 @@
 #include "buffer_test.hpp"
 #include "buffer_camera.hpp"
 #include "buffer_pose.hpp"
+#include "buffer_state.hpp"
 
 
 namespace bip = boost::interprocess;
@@ -15,7 +16,8 @@ namespace bip = boost::interprocess;
 struct SystemData{
     TestData testData;
     SharedFrameSlot cameraData;
-    SharedRobotSlot robotData;
+    SharedPoseSlot poseData;
+    SharedStateSlot stateData;
 };
 
 class SystemShm{
@@ -91,8 +93,12 @@ public:
         return CameraBuffer(&data_->cameraData);
     }
 
-    RobotBuffer robot(){
-        return RobotBuffer(&data_->robotData);
+    PoseBuffer pose(){
+        return PoseBuffer(&data_->poseData);
+    }
+
+    StateBuffer state() {
+        return StateBuffer(&data_->stateData);
     }
 
     ~SystemShm() {

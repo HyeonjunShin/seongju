@@ -16,15 +16,14 @@ pybind11_add_module(system_shm_py bindings.cpp)
 target_link_libraries(system_shm_py PRIVATE system_shm)
 target_compile_features(system_shm_py PRIVATE cxx_std_17)
 
-set(STUB_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/stubs")
+set(STUB_GENERATOR "${CMAKE_CURRENT_SOURCE_DIR}/generate_stubs.py")
+set_property(TARGET system_shm_py APPEND PROPERTY LINK_DEPENDS "${STUB_GENERATOR}")
 add_custom_command(
     TARGET system_shm_py
     POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E env
-        "PYTHONPATH=$<TARGET_FILE_DIR:system_shm_py>"
-        ${Python_EXECUTABLE} 
-        -m pybind11_stubgen system_shm_py
-        -o "$<TARGET_FILE_DIR:system_shm_py>"
+    COMMAND ${Python_EXECUTABLE} "${STUB_GENERATOR}"
+        "$<TARGET_FILE:system_shm_py>"
+        "$<TARGET_FILE_DIR:system_shm_py>"
     COMMENT "Generating Python type stubs"
     VERBATIM
 )

@@ -31,7 +31,7 @@ struct Joint{
     double angle_6 = 0;
 };
 
-struct RobotData{
+struct PoseData{
     uint64_t sequence_id = 0;
     uint64_t source_timestamp_ns = 0;
     uint64_t timestamp_us  = 0;
@@ -39,22 +39,22 @@ struct RobotData{
     Joint joint;
 };
 
-struct RobotSlot {
-    RobotData data;
+struct PoseSlot {
+    PoseData data;
 };
 
-struct SharedRobotSlot {
+struct SharedPoseSlot {
     static constexpr size_t NUM_SLOT = 100;
     bip::interprocess_mutex mutex;
-    RobotSlot slot[NUM_SLOT];
+    PoseSlot slot[NUM_SLOT];
     int latest_slot = -1;
     size_t count = 0;
 };
 
 
-class RobotBuffer{
+class PoseBuffer{
 private:
-    SharedRobotSlot* data_;
+    SharedPoseSlot* data_;
 
     struct Quaternion { double w, x, y, z; };
 
@@ -109,10 +109,10 @@ private:
     }
 
 public:
-    explicit RobotBuffer(SharedRobotSlot* data):data_(data){}
+    explicit PoseBuffer(SharedPoseSlot* data):data_(data){}
 
-    // The owner must construct SharedRobotSlot once in shared memory before use.
-    std::optional<RobotData> read() const{
+    // The owner must construct SharedPoseSlot once in shared memory before use.
+    std::optional<PoseData> read() const{
         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
         if (data_->latest_slot < 0) {
             return std::nullopt;
@@ -122,16 +122,16 @@ public:
 
     // Copy samples in arrival order, oldest to newest (not necessarily timestamp order).
     // Interpolate only after validating/reordering timestamps outside this lock.
-    size_t read(std::array<RobotData, SharedRobotSlot::NUM_SLOT> &history) const{
+    size_t read(std::array<PoseData, SharedPoseSlot::NUM_SLOT> &history) const{
         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
         if (data_->count == 0) {
             return 0;
         }
-        size_t index = (data_->latest_slot + SharedRobotSlot::NUM_SLOT
-                        - data_->count + 1) % SharedRobotSlot::NUM_SLOT;
+        size_t index = (data_->latest_slot + SharedPoseSlot::NUM_SLOT
+                        - data_->count + 1) % SharedPoseSlot::NUM_SLOT;
         for (size_t i = 0; i < data_->count; ++i) {
             history[i] = data_->slot[index].data;
-            index = (index + 1) % SharedRobotSlot::NUM_SLOT;
+            index = (index + 1) % SharedPoseSlot::NUM_SLOT;
         }
         return data_->count;
     }
@@ -139,10 +139,10 @@ public:
     // Return the original sample nearest to a PC timestamp in us, without interpolation.
     // Outside the range, return the nearest endpoint; empty history returns nullopt.
     // Equal distances prefer the later timestamp; duplicate times prefer the latest write.
-    std::optional<RobotData> read_nearest(uint64_t timestamp_us) const {
-        std::array<RobotData, SharedRobotSlot::NUM_SLOT> history;
+    std::optional<PoseData> read_nearest(uint64_t timestamp_us) const {
+        std::array<PoseData, SharedPoseSlot::NUM_SLOT> history;
         const size_t count = read(history);
-        const RobotData* nearest = nullptr;
+        const PoseData* nearest = nullptr;
         uint64_t best_distance = 0;
         for (size_t i = count; i > 0; --i) {
             const auto &sample = history[i-1];
@@ -164,10 +164,10 @@ public:
     // Input joints must be continuous; wrapped angles must be unwrapped by the caller.
     // Interpolated sequence_id/source_timestamp_ns identify the lower endpoint.
     // Returned RPY angles are canonical and may jump while the rotation stays smooth.
-    std::optional<RobotData> read_at(uint64_t timestamp_us) const {
-        std::array<RobotData, SharedRobotSlot::NUM_SLOT> history;
+    std::optional<PoseData> read_at(uint64_t timestamp_us) const {
+        std::array<PoseData, SharedPoseSlot::NUM_SLOT> history;
         const size_t count = read(history); // Snapshot under lock; math outside the lock.
-        const RobotData *before = nullptr, *after = nullptr;
+        const PoseData *before = nullptr, *after = nullptr;
         for (size_t i = count; i > 0; --i) {
             const auto &sample = history[i-1];
             if (sample.timestamp_us == timestamp_us) return sample;
@@ -179,7 +179,7 @@ public:
         if (!before || !after) return std::nullopt;
         const double t = double(timestamp_us - before->timestamp_us) /
                          double(after->timestamp_us - before->timestamp_us);
-        RobotData result = *before;
+        PoseData result = *before;
         result.timestamp_us = timestamp_us;
         result.pose.x = std::lerp(before->pose.x, after->pose.x, t);
         result.pose.y = std::lerp(before->pose.y, after->pose.y, t);
@@ -199,13 +199,13 @@ public:
     // Store one complete sample from a validated UDP packet for one robot.
     // The caller validates length, magic, robot_id, payload size, CRC and byte order.
     // Duplicate/out-of-order packets are retained; the caller decides how to handle them.
-    void write(const RobotData &robot_data){
+    void write(const PoseData &robot_data){
         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
-        int index = (data_->latest_slot + 1) % SharedRobotSlot::NUM_SLOT;
+        int index = (data_->latest_slot + 1) % SharedPoseSlot::NUM_SLOT;
 
         data_->slot[index].data = robot_data;
         data_->latest_slot = index;
-        if (data_->count < SharedRobotSlot::NUM_SLOT) {
+        if (data_->count < SharedPoseSlot::NUM_SLOT) {
             ++data_->count;
         }
     }
