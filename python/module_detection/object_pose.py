@@ -54,7 +54,7 @@ def object_pose(depth, mask, t_base_flange):
     center = points.mean(axis=0)
     xy = points[:, :2] - center[:2]
     values, vectors = np.linalg.eigh(xy.T @ xy)
-    if values[-1] <= 1e-12 or values[-1] - values[-2] <= values[-1] * 1e-6:
+    if values[-1] <= 1e-12 or values[-1] - values[-2] <= values[-1] * 0.1:
         return None
     y = vectors[:, -1]
     if y[0] < 0 or (abs(y[0]) < 1e-12 and y[1] < 0):
@@ -77,3 +77,24 @@ def object_poses(depth, objects, t_base_flange):
         if result is not None:
             results.append((obj.tracker_id, *result))
     return results
+
+
+class PoseContinuity:
+    """Keep PCA axis signs continuous for each recently observed track."""
+    def __init__(self, max_missing_frames):
+        self.max_missing_frames = max_missing_frames
+        self.frame = 0
+        self.axes = {}
+
+    def update(self, clouds):
+        self.frame += 1
+        self.axes = {key: item for key, item in self.axes.items()
+                     if self.frame - item[1] <= self.max_missing_frames + 1}
+        for tracker_id, _points, transform in clouds:
+            previous = self.axes.get(tracker_id)
+            if previous is not None and np.dot(transform[:3, 1], previous[0]) < 0:
+                transform[:3, :2] *= -1
+            self.axes[tracker_id] = (transform[:3, 1].copy(), self.frame)
+        self.axes = {key: item for key, item in self.axes.items()
+                     if self.frame - item[1] <= self.max_missing_frames}
+        return clouds

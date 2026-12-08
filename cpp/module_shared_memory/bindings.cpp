@@ -5,7 +5,7 @@
 
 #include "system_shm.hpp"
 #include "buffer_test.hpp"
-#include "buffer_camera.hpp"
+#include "buffer_frame.hpp"
 
 namespace py = pybind11;
 
@@ -53,11 +53,11 @@ PYBIND11_MODULE(system_shm_py, m) {
         });
 
     // ------------------------------------
-    // CameraBuffer
+    // FrameBuffer
     // ------------------------------------
-    py::class_<CameraBuffer>(m, "CameraBuffer")
-        .def("read", &CameraBuffer::read)
-        .def("wait_next", &CameraBuffer::wait_next,
+    py::class_<FrameBuffer>(m, "FrameBuffer")
+        .def("read", &FrameBuffer::read)
+        .def("wait_next", &FrameBuffer::wait_next,
              py::arg("last_sequence"), py::arg("timeout_ms") = 1000,
              py::call_guard<py::gil_scoped_release>(),
              "Wait for a newer frame; return the latest frame or None on timeout.");
@@ -113,10 +113,54 @@ PYBIND11_MODULE(system_shm_py, m) {
         .def_readwrite("timestamp_image", &ObjectPose::timestamp_image)
         .def_readwrite("timestamp_detected", &ObjectPose::timestamp_detected)
         .def_readwrite("tracker_id", &ObjectPose::tracker_id)
-        .def_readwrite("valid", &ObjectPose::valid);
-    py::class_<ObjectBuffer>(m, "ObjectBuffer")
-        .def("read", &ObjectBuffer::read)
-        .def("write", &ObjectBuffer::write, py::arg("object_pose"));
+        .def_readwrite("valid", &ObjectPose::valid)
+        .def_property("pose", [](const ObjectPose& object) {
+            py::array_t<double> result({4, 4});
+            std::memcpy(result.mutable_data(), object.pose, sizeof(object.pose));
+            return result;
+        },
+        [](ObjectPose& object, py::array_t<double, py::array::c_style | py::array::forcecast> value) {
+            if (value.ndim() != 2 || value.shape(0) != 4 || value.shape(1) != 4) {
+                throw py::value_error("pose must have shape (4, 4)");
+            }
+            std::memcpy(object.pose, value.data(), sizeof(object.pose));
+        }
+    );
+    py::class_<TrackerBuffer>(m, "TrackBuffer")
+        .def("read", &TrackerBuffer::read)
+        .def("write", &TrackerBuffer::write, py::arg("object_pose"))
+        .def("write_segmentation", [](TrackerBuffer& buffer, uint64_t sequence, uint64_t timestamp,
+              py::array_t<int64_t, py::array::c_style | py::array::forcecast> ids,
+              py::array_t<float, py::array::c_style | py::array::forcecast> scores,
+              py::array_t<float, py::array::c_style | py::array::forcecast> boxes,
+              py::array_t<uint8_t, py::array::c_style | py::array::forcecast> masks) {
+            if (ids.ndim() != 1 || scores.ndim() != 1 || boxes.ndim() != 2 || masks.ndim() != 3 ||
+                scores.shape(0) != ids.shape(0) || boxes.shape(0) != ids.shape(0) || boxes.shape(1) != 4 ||
+                masks.shape(0) != ids.shape(0) || masks.shape(1) != CameraConfigs::HEIGHT || masks.shape(2) != CameraConfigs::WIDTH)
+                throw py::value_error("Expected ids[N], scores[N], bboxes[N,4], masks[N,530,848]");
+            buffer.write_segmentation(sequence, timestamp, ids.shape(0), ids.data(), scores.data(), boxes.data(), masks.data());
+        })
+        .def("read_segmentation", [](const TrackerBuffer& buffer) {
+            auto data = std::make_unique<Segmentation>();
+            buffer.read_segmentation(*data);
+            py::ssize_t n = data->count;
+            py::array_t<int64_t> ids({n});
+            py::array_t<float> scores({n});
+            py::array_t<float> boxes({n, py::ssize_t{4}});
+            py::array_t<uint8_t> masks({n, py::ssize_t{530}, py::ssize_t{848}});
+            std::memcpy(ids.mutable_data(), data->tracker_ids, n * sizeof(int64_t));
+            std::memcpy(scores.mutable_data(), data->scores, n * sizeof(float));
+            std::memcpy(boxes.mutable_data(), data->bboxes, n * sizeof(data->bboxes[0]));
+            std::memcpy(masks.mutable_data(), data->masks, n * sizeof(data->masks[0]));
+            py::dict result;
+            result["sequence_id"] = data->sequence_id;
+            result["timestamp_image"] = data->timestamp_image;
+            result["tracker_ids"] = ids;
+            result["scores"] = scores;
+            result["bboxes"] = boxes;
+            result["masks"] = masks;
+            return result;
+        });
 
 
     // ------------------------------------
@@ -132,7 +176,7 @@ PYBIND11_MODULE(system_shm_py, m) {
         )
         .def("pose", &SystemShm::pose, py::keep_alive<0, 1>())
         .def("state", &SystemShm::state, py::keep_alive<0, 1>())
-        .def("object", &SystemShm::object, py::keep_alive<0, 1>())
+        .def("track", &SystemShm::track, py::keep_alive<0, 1>())
         .def(
             "camera",
             &SystemShm::camera,

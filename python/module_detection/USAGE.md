@@ -52,3 +52,23 @@ ByteTrack 내부 규칙에 따라 약 0.9 이상이 필요합니다. 낮은 점�
 최신 공유 프레임만 읽으므로 느린 추론 중 건너뛴 카메라 프레임은 포함하지 않습니다.
 긴 가림/교차/프레임 간 큰 이동 후에는 ID가 바뀔 수 있으며 실행 재시작 시 초기화됩니다.
 결과를 공유 메모리에 쓰지는 않습니다.
+
+## 추적 진단 로그
+
+검출 프로세스는 프로젝트의 `Log/track_YYYYMMDD_HHMMSS.jsonl`을 생성하며,
+`--track-log 경로`로 파일을 지정할 수 있습니다. 처리한 프레임마다 촬영 시각,
+검출된 모든 후보의 ID·점수·박스·가림 여부·pose 계산 상태와 선택된 ID를 기록합니다.
+`sequence_id`와 `previous_sequence_id`의 차이로 추론 전에 건너뛴 카메라 프레임을
+확인할 수 있습니다. 공유 메모리는 최신 프레임만 제공하므로 이 프레임들의 검출 결과는
+기록할 수 없습니다. 로봇 pose가 없는 프레임과 pose 계산 실패도 각각 표시됩니다.
+
+## 공유 메모리 segmentation 결과
+
+`shm.track().read_segmentation()`은 최신 처리 프레임의 `sequence_id`,
+`timestamp_image`(depth 촬영 시각, µs), `tracker_ids`, `scores`, `bboxes`,
+`masks`를 반환합니다. 추적 ID가 부여된 객체만 최대 20개 포함합니다.
+`bboxes`는 원본 이미지의 xyxy 픽셀 좌표이고, `masks`는 객체별
+`uint8[N, 530, 848]` 이진 배열입니다. 객체가 없으면 N은 0입니다.
+TrackBuffer의 pose와 segmentation은 각각 별도로 갱신하므로, 함께 사용할 때는
+`sequence_id`를 확인해야 합니다. 공유 메모리 구조가 변경되므로 Supervisor와
+모든 클라이언트를 종료하고 다시 시작해야 합니다.

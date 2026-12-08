@@ -33,12 +33,12 @@ struct SharedFrameSlot {
 };
 
 
-class CameraBuffer{
+class FrameBuffer{
 private:
     SharedFrameSlot* data_;
 
 public:
-    explicit CameraBuffer(SharedFrameSlot* data):data_(data){}
+    explicit FrameBuffer(SharedFrameSlot* data):data_(data){}
 
     CameraData read() const{
         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);

@@ -5,7 +5,7 @@
 #include <thread>
 
 #include "buffer_test.hpp"
-#include "buffer_camera.hpp"
+#include "buffer_frame.hpp"
 #include "buffer_pose.hpp"
 #include "buffer_state.hpp"
 #include "buffer_object.hpp"
@@ -18,7 +18,7 @@ struct SystemData{
     SharedFrameSlot cameraData;
     SharedPoseSlot poseData;
     SharedStateSlot stateData;
-    SharedObjectSlot objectData;
+    SharedTrackSlot objectData;
 };
 
 class SystemShm{
@@ -90,8 +90,8 @@ public:
         return TestBuffer(&data_->testData);
     }
 
-    CameraBuffer camera(){
-        return CameraBuffer(&data_->cameraData);
+    FrameBuffer camera(){
+        return FrameBuffer(&data_->cameraData);
     }
 
     PoseBuffer pose(){
@@ -102,8 +102,8 @@ public:
         return StateBuffer(&data_->stateData);
     }
 
-    ObjectBuffer object(){
-        return ObjectBuffer(&data_->objectData);
+    TrackerBuffer track(){
+        return TrackerBuffer(&data_->objectData);
     }
 
     ~SystemShm() {
