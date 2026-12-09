@@ -1,8 +1,6 @@
 """Independent shared-memory inference consumer; start Supervisor/camera first."""
 
 import argparse
-from datetime import datetime
-import json
 from pathlib import Path
 import signal
 import sys
@@ -64,35 +62,6 @@ def write_track(buffer, frame, clouds, selected_id, enabled=True):
     return selected_id
 
 
-def log_track_result(log, frame, detections, tracked, clouds, has_robot, previous_sequence, selected_id, selected_valid, state):
-    poses = {tracker_id: transform.tolist() for tracker_id, _points, transform in clouds}
-    tracked_ids = {id(obj) for obj in tracked}
-    entries = []
-    for obj in detections:
-        matched = id(obj) in tracked_ids
-        if not matched:
-            status = "untracked"
-        elif not has_robot:
-            status = "no_robot_pose"
-        elif obj.occluded:
-            status = "occluded"
-        elif obj.tracker_id not in poses:
-            status = "pose_unavailable"
-        else:
-            status = "valid"
-        entries.append({"tracker_id": obj.tracker_id if matched else None,
-                        "score": float(obj.score), "bbox": obj.bbox.tolist(),
-                        "occluded": bool(obj.occluded),
-                        "occlusion_score": float(obj.occlusion_score),
-                        "pose_status": status, "pose": poses.get(obj.tracker_id) if matched else None})
-    record = {"sequence_id": frame.sequence_id, "previous_sequence_id": previous_sequence,
-              "timestamp_image": frame.timestamp_depth, "timestamp_color": frame.timestamp_color,
-              "timestamp_detected": time.time_ns() // 1000,
-              "robot_pose_available": has_robot, "state": state, "detections": entries,
-              "selected_tracker_id": selected_id, "selected_valid": selected_valid}
-    log.write(json.dumps(record, allow_nan=False) + "\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shm-name", default="system_shm")
@@ -120,7 +89,6 @@ def main():
         default=30,
         help="Lost-track retention in processed frames",
     )
-    parser.add_argument("--track-log", default=None, help="Per-inference JSON Lines log path")
     args = parser.parse_args()
 
     running = True
@@ -145,20 +113,15 @@ def main():
     )
     tracker = InstanceTracker(args.track_threshold, args.track_buffer)
     continuity = PoseContinuity(args.track_buffer)
-    log_path = Path(args.track_log) if args.track_log else Path(__file__).resolve().parents[2] / "Log" / datetime.now().strftime("track_%Y%m%d_%H%M%S.jsonl")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    print(f"[DetectionDaemon] Track log: {log_path}", flush=True)
-    with open(log_path, "a", encoding="utf-8", buffering=1) as log:
-        run_detection(camera, robot, state, track_buffer, detector, tracker, continuity, log, lambda: running, args.track_buffer)
+    run_detection(camera, robot, state, track_buffer, detector, tracker, continuity, lambda: running, args.track_buffer)
 
 
-def run_detection(camera, robot, state, track_buffer, detector, tracker, continuity, log, running, max_missing_frames):
+def run_detection(camera, robot, state, track_buffer, detector, tracker, continuity, running, max_missing_frames):
     last_sequence = 0
     selection = TrackSelection(max_missing_frames)
     while running():
         frame = camera.wait_next(last_sequence, timeout_ms=30)
         if frame is not None and running():
-            previous_sequence = last_sequence
             last_sequence = frame.sequence_id
             detections = detector.detect(frame.color)
             objects = tracker.update(detections)
@@ -180,9 +143,6 @@ def run_detection(camera, robot, state, track_buffer, detector, tracker, continu
             selected_id = selection.update(objects, clouds, robot_state)
             enabled = robot_state in (0, 2, 3, 4)
             write_track(track_buffer, frame, clouds, selected_id, enabled)
-            selected_valid = enabled and any(tracker_id == selected_id for tracker_id, _, _ in clouds)
-            log_track_result(log, frame, detections, objects, clouds, robot_sample is not None,
-                             previous_sequence, selected_id, selected_valid, robot_state)
 
 
 if __name__ == "__main__":

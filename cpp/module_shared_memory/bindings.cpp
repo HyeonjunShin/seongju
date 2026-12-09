@@ -57,6 +57,7 @@ PYBIND11_MODULE(system_shm_py, m) {
     // ------------------------------------
     py::class_<FrameBuffer>(m, "FrameBuffer")
         .def("read", &FrameBuffer::read)
+        .def("read_sequence", &FrameBuffer::read_sequence, py::arg("sequence_id"))
         .def("wait_next", &FrameBuffer::wait_next,
              py::arg("last_sequence"), py::arg("timeout_ms") = 1000,
              py::call_guard<py::gil_scoped_release>(),

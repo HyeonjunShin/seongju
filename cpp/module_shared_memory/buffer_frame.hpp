@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <boost/date_time/posix_time/posix_time.hpp>
+#include <optional>
 #include "constant.hpp"
 
 namespace bip = boost::interprocess;
@@ -48,6 +49,22 @@ public:
         return data_->slot[data_->latest_slot].data;
     }
 
+    std::optional<CameraData> read_sequence(uint64_t sequence_id) const {
+        bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
+
+        if (sequence_id == 0 || data_->latest_slot < 0) {
+            return std::nullopt;
+        }
+
+        for (const auto& slot : data_->slot) {
+            if (slot.data.sequence_id == sequence_id) {
+                return slot.data;  
+            }
+        }
+
+        return std::nullopt;
+    }
+
     // Returns the latest newer frame, or nullptr on timeout. Zero timeout polls.
     // Keep the owning shared-memory mapping alive throughout this call.
     std::unique_ptr<CameraData> wait_next(uint64_t last_sequence, uint32_t timeout_ms = 1000) const {
@@ -64,22 +81,40 @@ public:
         return std::make_unique<CameraData>(data_->slot[data_->latest_slot].data);
     }
 
+
     // A single producer calls write() sequentially.
-    void write(const CameraData &camera_data){
-        int index;
+    // void write(const CameraData &camera_data){
+    //     int index;
+    //     {
+    //         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
+    //         index = (data_->latest_slot + 1) % SharedFrameSlot::NUM_SLOT;
+    //     }
+
+    //     data_->slot[index].data = camera_data;
+
+    //     {
+    //         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
+    //         data_->slot[index].data.sequence_id =
+    //             data_->latest_slot < 0 ? 1 : data_->slot[data_->latest_slot].data.sequence_id + 1;
+    //         data_->latest_slot = index;
+    //     }
+    //     data_->changed.notify_all();
+    // }
+    void write(const CameraData& camera_data) {
         {
             bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
-            index = (data_->latest_slot + 1) % SharedFrameSlot::NUM_SLOT;
-        }
 
-        data_->slot[index].data = camera_data;
+            const int index = (data_->latest_slot + 1) % SharedFrameSlot::NUM_SLOT;
+            const uint64_t next_sequence = data_->latest_slot < 0
+                ? 1
+                : data_->slot[data_->latest_slot].data.sequence_id + 1;
 
-        {
-            bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
-            data_->slot[index].data.sequence_id =
-                data_->latest_slot < 0 ? 1 : data_->slot[data_->latest_slot].data.sequence_id + 1;
+            data_->slot[index].data = camera_data;
+            data_->slot[index].data.sequence_id = next_sequence;
             data_->latest_slot = index;
         }
+
         data_->changed.notify_all();
     }
+
 };

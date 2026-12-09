@@ -25,23 +25,6 @@ def test_keeps_selected_id_until_it_recovers():
     np.testing.assert_array_equal(buffer.value.pose, pose)
 
 
-def test_track_diagnostics_records_all_candidates_and_selection(tmp_path):
-    import json
-    from main import log_track_result
-    frame = SimpleNamespace(sequence_id=42, timestamp_color=120, timestamp_depth=123456)
-    detected = [SimpleNamespace(tracker_id=3, score=0.95, bbox=np.array([1, 2, 3, 4]),
-                                occluded=True, occlusion_score=0.9),
-                SimpleNamespace(tracker_id=8, score=0.92, bbox=np.array([5, 6, 7, 8]),
-                                occluded=False, occlusion_score=0.1)]
-    path = tmp_path / 'track.jsonl'
-    with path.open('w') as log:
-        log_track_result(log, frame, detected, detected, [(8, None, np.eye(4))], True, 40, 3, False, 0)
-    record = json.loads(path.read_text())
-    assert record['timestamp_image'] == 123456 and record['previous_sequence_id'] == 40
-    assert record['selected_tracker_id'] == 3 and not record['selected_valid']
-    assert [x['pose_status'] for x in record['detections']] == ['occluded', 'valid']
-
-
 def test_reselects_only_after_consecutive_missing_tracked_frames():
     from main import TrackSelection
     selection = TrackSelection(3)

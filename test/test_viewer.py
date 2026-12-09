@@ -1,12 +1,10 @@
 """Read-only local web viewer for the running shared-memory processes."""
 
 import argparse
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sys
-import threading
 import time
 
 import cv2
@@ -103,21 +101,6 @@ def snapshot(camera, robot, state, track):
     return result
 
 
-def log_snapshots(path, read_snapshot, stop):
-    with open(path, "a", encoding="utf-8", buffering=1) as log:
-        last_sequence = None
-        while not stop.is_set():
-            data = read_snapshot()
-            camera = data["camera"]
-            if camera is not None and camera["sequence_id"] != last_sequence:
-                last_sequence = camera["sequence_id"]
-                data.pop("now_us")
-                data["timestamp_image"] = camera["timestamp_depth"]
-                log.write(json.dumps(data, allow_nan=False) + "\n")
-            if stop.wait(0.1):
-                break
-
-
 HTML = r"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Robot Monitor</title><style>
@@ -203,7 +186,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shm-name", default="system_shm")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--log-file", default=None, help="JSON Lines log path")
     args = parser.parse_args()
     shm = system_shm_py.SystemShm(args.shm_name, False, "WebViewer")
     camera, robot, state, track = shm.camera(), shm.pose(), shm.state(), shm.track()
@@ -278,21 +260,12 @@ def main():
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    log_path = Path(args.log_file) if args.log_file else Path(__file__).resolve().parents[1] / "Log" / datetime.now().strftime("viewer_%Y%m%d_%H%M%S.jsonl")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    stop = threading.Event()
-    logger = threading.Thread(target=log_snapshots, args=(
-        log_path, lambda: snapshot(camera, robot, state, track), stop
-    ))
-    logger.start()
-    print(f"Web viewer: http://127.0.0.1:{server.server_port}\nLog: {log_path}", flush=True)
+    print(f"Web viewer: http://127.0.0.1:{server.server_port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        stop.set()
-        logger.join()
         server.server_close()
 
 
