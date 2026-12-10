@@ -7,7 +7,7 @@ try {
   const { parseSTL } = await import('./model.js');
   const assert = (value, message) => { if (!value) throw Error(message); };
   const THREE = await import('three');
-  const { updateFrame, frameTransforms, formatMatrix } = await import('./frames.js?v=20261210-matrix-1');
+  const { updateFrame, frameTransforms, formatMatrix, parseFrameFile } = await import('./frames.js?v=20261210-files-1');
   const axes = new THREE.AxesHelper(1);
   updateFrame(axes, { x: 1, y: 2, z: 3, roll: 90, pitch: 90, yaw: 90, size: 2 });
   axes.updateMatrixWorld(true);
@@ -65,6 +65,7 @@ endsolid test`).buffer;
   document.body.append(frame);
   await new Promise(resolve => frame.onload = resolve);
   const doc = frame.contentDocument;
+  frame.contentWindow.confirm = () => true;
   const waitFor = async predicate => {
     for (let i = 0; i < 100; i++) {
       if (predicate()) return;
@@ -134,8 +135,7 @@ endsolid test`).buffer;
   secondData.items.add(new File([ascii], 'second.stl'));
   frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: secondData }));
   await waitFor(() => doc.querySelector('#filename').textContent === 'second.stl');
-  assert(doc.querySelectorAll('.frame-item').length === 1, 'Keep frames on model replacement');
-  doc.querySelector('[data-action="delete"]').click();
+  assert(doc.querySelectorAll('.frame-item').length === 0, 'New model clears previous coordinate frames');
   assert(!doc.querySelector('.frame-item') && !doc.querySelector('.frame-label'), 'Delete coordinate frame');
   assert(doc.querySelector('#matrix-panel').hidden && !doc.querySelector('#matrix-forward').value, 'Clear matrices when all frames removed');
   doc.querySelector('#fit').click();
@@ -149,7 +149,307 @@ endsolid test`).buffer;
   frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: dropData }));
   await waitFor(() => doc.querySelector('#filename').textContent === 'binary.stl');
   assert(!doc.querySelector('#message').textContent, 'Successful drop clears error');
-  document.querySelector('#result').textContent = 'PASS: STL viewer; coordinate frames; rigid forward/inverse matrices, row-major output, selection, editing, copy/fallback, deletion, axis-length independence';
+  assert(doc.querySelector('#folder'), 'Folder input exists');
+  assert(doc.querySelector('#frames-export'), 'Frame export exists');
+  const folderFile = (data, path) => {
+    const file = new File([data], path.split('/').at(-1));
+    Object.defineProperty(file, 'webkitRelativePath', { value: path });
+    return file;
+  };
+  const saved = { version: 1, model: 'part.stl', frames: [
+    { name: 'Saved frame', x: 1, y: 2, z: 3, roll: 10, pitch: 20, yaw: 30, size: 0.5, visible: false }
+  ] };
+  assert(parseFrameFile(JSON.stringify(saved))[0].name === 'Saved frame', 'Read versioned frame JSON');
+  for (const invalid of [null, {}, { ...saved, version: 2 }, { ...saved, frames: {} },
+      ...[{ x: '1' }, { y: null }, { size: -1 }, { visible: 1 }, { name: '' }]
+        .map(values => ({ ...saved, frames: [{ ...saved.frames[0], ...values }] }))]) {
+    let rejected = false;
+    try { parseFrameFile(JSON.stringify(invalid)); } catch { rejected = true; }
+    assert(rejected, 'Reject invalid schema and frame values');
+  }
+  const openFolder = files => {
+    const transfer = new DataTransfer();
+    files.forEach(file => transfer.items.add(file));
+    doc.querySelector('#folder').files = transfer.files;
+    doc.querySelector('#folder').dispatchEvent(new Event('change'));
+  };
+  const files = [folderFile(ascii, 'root/a/part.stl'),
+    folderFile(JSON.stringify(saved), 'root/a/part.frames.json'),
+    folderFile(ascii, 'root/b/part.stl')];
+  openFolder(files);
+  const models = doc.querySelector('#folder-model');
+  assert(!doc.querySelector('#folder-models').hidden && models.options.length === 3, 'Multiple STL files require selection');
+  assert(doc.querySelector('#filename').textContent === 'binary.stl', 'Folder selection waits for model choice');
+  const chooseModel = async path => {
+    models.value = path;
+    models.dispatchEvent(new Event('change'));
+  };
+  await chooseModel('root/a/part.stl');
+  await waitFor(() => doc.querySelector('#filename').textContent === 'part.stl');
+  assert(doc.querySelector('.frame-item span').textContent === 'Saved frame', 'Matching sidecar automatically loaded');
+  assert(!doc.querySelector('.frame-item input').checked, 'Hidden state restored');
+  assert(matrixRows()[0][3] === 1 && matrixRows()[1][3] === 2, 'Loaded matrix uses saved position');
+  doc.querySelector('.frame-item input').click();
+  let confirmations = 0;
+  frame.contentWindow.confirm = () => { confirmations++; return false; };
+  await chooseModel('root/b/part.stl');
+  assert(confirmations === 1 && models.value === 'root/a/part.stl', 'Cancel switching restores model selection');
+  assert(doc.querySelector('.frame-item span').textContent === 'Saved frame', 'Cancel preserves coordinates');
+  let exportedText, savedName;
+  frame.contentWindow.showDirectoryPicker = async () => ({
+    name: 'a',
+    async getFileHandle(name) {
+      if (name === 'part.stl') return { getFile: async () => files[0] };
+      savedName = name;
+      return {
+        getFile: async () => new File([exportedText], name),
+        createWritable: async () => ({
+          write: async text => { exportedText = text; }, close: async () => {}
+        })
+      };
+    }
+  });
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('저장 완료'));
+  assert(savedName === 'part.frames.json', 'Export uses matching model basename');
+  const exported = JSON.parse(exportedText);
+  assert(exported.version === 1 && exported.frames[0].visible === true, 'Export includes visibility and schema version');
+  assert(exported.frames[0].yaw === 30 && exported.frames[0].size === 0.5, 'Export keeps rotation and display length');
+  await chooseModel('root/b/part.stl');
+  await waitFor(() => !doc.querySelector('.frame-item'));
+  assert(confirmations === 1, 'Exported frames no longer prompt');
+  assert(doc.querySelector('#folder-model').value === 'root/b/part.stl', 'Other subfolder model selected');
+  const broken = [...files, folderFile('{broken', 'root/b/part.frames.json')];
+  openFolder(broken);
+  await chooseModel('root/a/part.stl');
+  await waitFor(() => doc.querySelector('.frame-item'));
+  await chooseModel('root/b/part.stl');
+  await waitFor(() => doc.querySelector('#message').textContent.includes('좌표계 파일'));
+  assert(doc.querySelector('.frame-item span').textContent === 'Saved frame', 'Malformed sidecar preserves current coordinates');
+  assert(models.value === 'root/a/part.stl', 'Failed loading restores selected model');
+  const invalid = { ...saved, frames: [...saved.frames, { ...saved.frames[0], size: 0 }] };
+  openFolder([folderFile(ascii, 'one/part.stl'), folderFile(JSON.stringify(invalid), 'one/part.frames.json')]);
+  await waitFor(() => doc.querySelector('#message').textContent.includes('좌표계 파일'));
+  assert(doc.querySelectorAll('.frame-item').length === 1, 'Sidecar validation is atomic');
+  openFolder([folderFile(ascii, 'one/only.stl')]);
+  await waitFor(() => doc.querySelector('#filename').textContent === 'only.stl');
+  assert(!doc.querySelector('.frame-item'), 'Single STL opens automatically without frames');
+  openFolder([folderFile('readme', 'empty/readme.txt')]);
+  assert(doc.querySelector('#message').textContent.includes('STL'), 'Empty folder reports missing STL');
+  frame.contentWindow.confirm = () => { confirmations++; return false; };
+  const input = doc.querySelector('[name=x]');
+  input.value = '42';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  select(ascii, 'cancelled.stl');
+  assert(confirmations === 2 && doc.querySelector('#filename').textContent === 'only.stl', 'Unsubmitted input also prompts on model switch');
+  assert(!doc.querySelector('#frame-cancel').hidden, 'Unsubmitted input can be cancelled');
+  doc.querySelector('#frame-cancel').click();
+  let releaseSlow;
+  const slowFile = new File([ascii], 'slow.stl');
+  slowFile.arrayBuffer = () => new Promise(resolve => { releaseSlow = resolve; });
+  const slowDrop = new DataTransfer();
+  slowDrop.items.add(slowFile);
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: slowDrop }));
+  select(ascii, 'latest.stl');
+  await waitFor(() => doc.querySelector('#filename').textContent === 'latest.stl');
+  releaseSlow(ascii);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert(doc.querySelector('#filename').textContent === 'latest.stl', 'Latest model wins overlapping loads');
+  const delayed = new File([ascii], 'delayed.stl');
+  delayed.arrayBuffer = () => new Promise(resolve => { releaseSlow = resolve; });
+  const delayedDrop = new DataTransfer();
+  delayedDrop.items.add(delayed);
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: delayedDrop }));
+  input.value = '77';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  releaseSlow(ascii);
+  await waitFor(() => doc.querySelector('#state').textContent === '모델 표시 중');
+  assert(confirmations === 3 && doc.querySelector('#filename').textContent === 'latest.stl', 'Changes during pending load require confirmation before replacement');
+  assert(input.value === '77', 'Cancelling pending load preserves new input');
+  doc.querySelector('#frame-cancel').click();
+  frame.contentWindow.confirm = () => true;
+  // Native directory handles: write beside the selected STL, never the download folder.
+  const disk = new Map();
+  const makeDirectory = name => ({
+    name, kind: 'directory', entries: new Map(),
+    async *values() { yield* this.entries.values(); },
+    async getFileHandle(filename, options = {}) {
+      if (this.entries.has(filename)) return this.entries.get(filename);
+      if (!options.create) throw new DOMException('Missing', 'NotFoundError');
+      const handle = {
+        name: filename, kind: 'file',
+        async getFile() { return new File([disk.get(this) || ''], filename); },
+        async createWritable() {
+          let text;
+          return {
+            async write(value) { text = value; },
+            async close() { disk.set(handle, text); },
+            async abort() {}
+          };
+        }
+      };
+      this.entries.set(filename, handle);
+      return handle;
+    }
+  });
+  const root = makeDirectory('native');
+  const sub = makeDirectory('sub');
+  root.entries.set('sub', sub);
+  const modelHandle = await sub.getFileHandle('direct.stl', { create: true });
+  disk.set(modelHandle, ascii);
+  let directoryPicks = 0;
+  frame.contentWindow.showDirectoryPicker = async () => { directoryPicks++; return root; };
+  doc.querySelector('#folder-open').click();
+  await waitFor(() => doc.querySelector('#filename').textContent === 'direct.stl');
+  form.elements.namedItem('name').value = 'On disk';
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('저장 완료'));
+  const sidecar = await sub.getFileHandle('direct.frames.json');
+  assert(JSON.parse(disk.get(sidecar)).frames[0].name === 'On disk', 'Save writes JSON beside nested STL');
+  assert(!root.entries.has('direct.frames.json') && directoryPicks === 1, 'Save uses actual STL parent without another picker');
+  const reopenDrop = new DataTransfer();
+  reopenDrop.items.add(new File([ascii], 'direct.stl'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: reopenDrop }));
+  await waitFor(() => doc.querySelector('#state').textContent === '모델 표시 중');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert(doc.querySelector('.frame-item span')?.textContent === 'On disk', 'Fresh dropped File reuses previously authorized matching model folder');
+  assert(doc.querySelector('#frames-status').textContent.includes('1개 불러옴'), 'Sidecar restoration is explicitly reported');
+
+  frame.contentWindow.showDirectoryPicker = async () => { directoryPicks++; return sub; };
+  doc.querySelector('[data-action="delete"]').click();
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => JSON.parse(disk.get(sidecar)).frames.length === 0);
+  assert(directoryPicks === 2, 'Inferred read location is not trusted as a writable parent');
+  // Reopen the same folder model: read latest on-disk JSON rather than stale File snapshots.
+  disk.set(sidecar, JSON.stringify(saved));
+  models.dispatchEvent(new Event('change'));
+  await waitFor(() => doc.querySelector('.frame-item span')?.textContent === 'Saved frame');
+  const originalWritable = sidecar.createWritable;
+  sidecar.createWritable = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+  doc.querySelector('.frame-item input').click();
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('저장 실패'));
+  let deniedConfirm = 0;
+  frame.contentWindow.confirm = () => { deniedConfirm++; return false; };
+  select(ascii, 'must-not-open.stl');
+  assert(deniedConfirm === 1, 'Write failure preserves unsaved state');
+  sidecar.createWritable = originalWritable;
+  frame.contentWindow.confirm = () => true;
+  document.querySelector('#result').textContent = 'RUNNING: native file API';
+  select(ascii, 'guard-part.stl');
+  await waitFor(() => doc.querySelector('#filename').textContent === 'guard-part.stl');
+  form.elements.namedItem('name').value = 'Wrong folder guard';
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const wrong = makeDirectory('wrong');
+  const wrongModel = await wrong.getFileHandle('guard-part.stl', { create: true });
+  disk.set(wrongModel, 'different model');
+  frame.contentWindow.showDirectoryPicker = async () => wrong;
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => !doc.querySelector('#frames-export').disabled);
+  assert(!wrong.entries.has('guard-part.frames.json'), 'Wrong directory with same STL name must not be written');
+  assert(doc.querySelector('#frames-status').textContent.includes('저장 실패'), 'Wrong-model directory is rejected');
+  const correct = makeDirectory('correct');
+  const correctModel = await correct.getFileHandle('guard-part.stl', { create: true });
+  disk.set(correctModel, ascii);
+  frame.contentWindow.showDirectoryPicker = async () => correct;
+  let finishSave;
+  const pendingSidecar = await correct.getFileHandle('guard-part.frames.json', { create: true });
+  const makeWritable = pendingSidecar.createWritable;
+  pendingSidecar.createWritable = async () => {
+    const writer = await makeWritable();
+    return { ...writer, close: () => new Promise(resolve => {
+      finishSave = async () => { await writer.close(); resolve(); };
+    }) };
+  };
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => finishSave);
+  select(ascii, 'during-save.stl');
+  assert(doc.querySelector('#filename').textContent === 'guard-part.stl', 'Model switching waits for unfinished writes');
+  await finishSave();
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('저장 완료'));
+  select(ascii, 'picker-test.stl');
+  await waitFor(() => doc.querySelector('#filename').textContent === 'picker-test.stl');
+  frame.contentWindow.showDirectoryPicker = async () => { throw new DOMException('The user aborted a request.', 'AbortError'); };
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => !doc.querySelector('#frames-export').disabled);
+  assert(doc.querySelector('#frames-status').textContent.includes('Chrome'), 'Rejected folder picker explains external browser recovery: ' + doc.querySelector('#frames-status').textContent);
+  assert(!doc.querySelector('#frames-status').textContent.includes('저장을 취소했습니다'), 'AbortError does not falsely identify user cancellation');
+  doc.querySelector('#folder-open').click();
+  await waitFor(() => doc.querySelector('#message').textContent.includes('Chrome'));
+  const abortedDirectory = makeDirectory('abort-write');
+  const abortedModel = await abortedDirectory.getFileHandle('picker-test.stl', { create: true });
+  disk.set(abortedModel, ascii);
+  const abortedSidecar = await abortedDirectory.getFileHandle('picker-test.frames.json', { create: true });
+  abortedSidecar.createWritable = async () => { throw new DOMException('Write aborted', 'AbortError'); };
+  frame.contentWindow.showDirectoryPicker = async () => abortedDirectory;
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => !doc.querySelector('#frames-export').disabled);
+  assert(doc.querySelector('#frames-status').textContent.includes('저장 파일 열기'), 'Write abort reports its stage instead of picker cancellation');
+  const pairedCopy = new DataTransfer();
+  pairedCopy.items.add(new File([ascii], 'direct.stl'));
+  pairedCopy.items.add(new File([JSON.stringify(saved)], 'direct.frames.json'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: pairedCopy }));
+  await waitFor(() => doc.querySelector('#filename').textContent === 'direct.stl');
+  await waitFor(() => doc.querySelector('.frame-item span')?.textContent === 'Saved frame');
+  const beforeCopySave = disk.get(sidecar);
+  frame.contentWindow.showDirectoryPicker = async () => { throw new DOMException('No directory selected', 'AbortError'); };
+  doc.querySelector('#frames-export').click();
+  await waitFor(() => !doc.querySelector('#frames-export').disabled);
+  assert(disk.get(sidecar) === beforeCopySave && doc.querySelector('#frames-status').textContent.includes('저장되지 않았습니다'), 'Explicit pair never writes to a different identical model directory');
+  const paired = new DataTransfer();
+  paired.items.add(new File([JSON.stringify(saved)], 'pair.frames.json'));
+  paired.items.add(new File([ascii], 'pair.stl'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: paired }));
+  await waitFor(() => doc.querySelector('#filename').textContent === 'pair.stl');
+  assert(doc.querySelector('.frame-item span')?.textContent === 'Saved frame', 'Drag STL and JSON together in either order');
+  assert(doc.querySelector('#frames-import') && doc.querySelector('#frames-file'), 'Explicit JSON import available');
+  const importData = { ...saved, model: 'pair.stl', frames: [{ ...saved.frames[0], name: 'Imported frame' }] };
+  const importJSON = data => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(data)], 'pair.frames.json'));
+    doc.querySelector('#frames-file').files = transfer.files;
+    doc.querySelector('#frames-file').dispatchEvent(new Event('change'));
+  };
+  importJSON(importData);
+  await waitFor(() => doc.querySelector('.frame-item span')?.textContent === 'Imported frame');
+  assert(matrixRows()[0][3] === 1, 'Explicit JSON import restores coordinates without reopening STL');
+  importJSON({ ...importData, frames: [{ ...importData.frames[0], size: 0 }] });
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('불러오기 실패'));
+  assert(doc.querySelector('.frame-item span').textContent === 'Imported frame', 'Invalid explicit JSON preserves existing frames');
+  importJSON({ ...importData, model: 'another.stl' });
+  await waitFor(() => doc.querySelector('#frames-status').textContent.includes('다른 모델'));
+  assert(doc.querySelector('.frame-item span').textContent === 'Imported frame', 'Reject JSON for different model');
+  const onlyJSON = new DataTransfer();
+  onlyJSON.items.add(new File([JSON.stringify({ ...importData, frames: [{ ...saved.frames[0], name: 'JSON drop' }] })], 'pair.frames.json'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: onlyJSON }));
+  await waitFor(() => doc.querySelector('.frame-item span')?.textContent === 'JSON drop');
+  assert(doc.querySelector('#filename').textContent === 'pair.stl', 'JSON-only drop keeps model');
+  const storageRoot = await frame.contentWindow.navigator.storage.getDirectory();
+  const testDirName = `stl-test-${Date.now()}`;
+  const realDirectory = await storageRoot.getDirectoryHandle(testDirName, { create: true });
+  try {
+    const stlHandle = await realDirectory.getFileHandle('real.stl', { create: true });
+    const stlWriter = await stlHandle.createWritable();
+    await stlWriter.write(ascii);
+    await stlWriter.close();
+    frame.contentWindow.showDirectoryPicker = async () => realDirectory;
+    doc.querySelector('#folder-open').click();
+    await waitFor(() => doc.querySelector('#filename').textContent === 'real.stl');
+    form.elements.namedItem('name').value = 'Real file API';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    doc.querySelector('#frames-export').click();
+    await waitFor(() => doc.querySelector('#frames-status').textContent.includes('저장 완료'));
+    document.querySelector('#result').textContent = 'RUNNING: reading saved file';
+    const jsonHandle = await realDirectory.getFileHandle('real.frames.json');
+    const realSaved = JSON.parse(await (await jsonHandle.getFile()).text());
+    assert(realSaved.frames[0].name === 'Real file API', 'Native browser file API writes readable adjacent JSON');
+    models.dispatchEvent(new Event('change'));
+    await waitFor(() => doc.querySelector('.frame-item span')?.textContent === 'Real file API');
+  } finally {
+    await storageRoot.removeEntry(testDirName, { recursive: true });
+  }
+  document.querySelector('#result').textContent = 'PASS: STL viewer; coordinate frames; rigid forward/inverse matrices, row-major output, selection, editing, copy/fallback, deletion, axis-length independence; folder selection; sidecar validation; frame export; unsaved changes; adjacent native writes';
 } catch (error) {
   document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
 }

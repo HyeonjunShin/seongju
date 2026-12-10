@@ -3,27 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>STL Studio · Calibration</title>
+  <title>STL 뷰어</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=20261210-matrix-1">
+  <link rel="stylesheet" href="style.css?v=20261210-restore-1">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 </head>
 <body>
-  <header><a class="brand" href="./"><span class="mark">◈</span> STL Studio <small>CALIBRATION</small></a><span class="privacy">파일은 이 브라우저에서만 처리됩니다</span></header>
+  <header>
+    <h1>STL 뷰어</h1>
+    <div class="file-actions">
+      <label class="upload" for="file">파일 열기<input id="file" type="file" accept=".stl,.frames.json" multiple></label>
+      <button class="secondary" id="folder-open" type="button">폴더 열기</button>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
+    </div>
+  </header>
   <main>
-    <aside>
-      <div class="eyebrow">MODEL VIEWER</div>
-      <h1>모델을 열고,<br>자세히 살펴보세요.</h1>
-      <p class="intro">STL 파일을 가져오면 바로 3D로 확인할 수 있습니다.</p>
-      <label class="upload" for="file">＋ STL 파일 열기<input id="file" type="file" accept=".stl"></label>
-      <p class="hint">또는 화면에 파일을 끌어다 놓으세요<br>ASCII · Binary STL / 최대 100 MB</p>
-      <hr>
+    <aside aria-label="모델 도구">
+      <div id="folder-models" hidden>
+        <label class="frame-name" for="folder-model">모델 선택<select id="folder-model"></select></label>
+        <hr>
+      </div>
       <h2>모델 정보</h2>
-      <dl><dt>파일</dt><dd id="filename">아직 열지 않았습니다</dd><dt>파일 크기</dt><dd id="filesize">—</dd><dt>삼각형</dt><dd id="triangles">—</dd><dt>X × Y × Z</dt><dd id="dimensions">—</dd></dl>
-      <p class="hint">크기는 파일의 좌표 단위입니다.<br>STL에는 단위 정보가 저장되지 않습니다.</p>
+      <dl><dt>파일</dt><dd id="filename">—</dd><dt>파일 크기</dt><dd id="filesize">—</dd><dt>삼각형</dt><dd id="triangles">—</dd><dt>X × Y × Z</dt><dd id="dimensions">—</dd></dl>
+      <p class="hint">단위: STL 원본 좌표</p>
       <hr>
-      <h2>사용자 좌표계</h2>
-      <p class="hint">STL 원점 기준 위치 · 회전각은 도(°)<br>고정 X → Y → Z 순서로 회전합니다.</p>
+      <div class="section-heading"><h2>사용자 좌표계</h2><div class="frame-file-actions"><button id="frames-import" type="button" disabled>불러오기</button><button id="frames-export" type="button" disabled>파일 저장</button></div></div>
+      <input id="frames-file" type="file" accept=".json" hidden>
+      <p id="frames-status" class="hint" role="status" aria-live="polite"></p>
+      <p class="hint">STL 원점 기준 · 회전 X → Y → Z (°)</p>
       <form id="frame-form">
         <fieldset id="frame-fields" disabled>
           <label class="frame-name">이름<input name="name" type="text" maxlength="60" value="Frame 1" required></label>
@@ -39,7 +46,7 @@
           <div class="frame-buttons"><button id="frame-save" type="submit">좌표계 추가</button><button id="frame-cancel" type="button" hidden>취소</button></div>
         </fieldset>
       </form>
-      <p id="frame-message" class="hint" role="status" aria-live="polite">STL 파일을 먼저 열어 주세요.</p>
+      <p id="frame-message" class="hint" role="status" aria-live="polite">파일을 열면 좌표계를 추가할 수 있습니다.</p>
       <div id="frame-list" aria-label="추가된 좌표계"></div>
       <hr>
       <h2>표시 설정</h2>
@@ -47,34 +54,33 @@
       <label class="setting">그리드<input id="grid" type="checkbox" checked></label>
       <label class="setting">원점 좌표축<input id="axes" type="checkbox" checked></label>
       <label class="setting">모델 색상<input id="color" type="color" value="#71b9ff"></label>
-      <div class="axis-key"><span>X</span><span>Y</span><span>Z</span><small>원본 좌표계 유지</small></div>
     </aside>
     <section id="viewport" aria-label="3D 모델 뷰어">
       <div class="viewport-bar"><span id="state">준비됨</span><button id="fit" disabled>화면 맞춤</button></div>
-      <details id="matrix-panel" hidden open>
-        <summary id="matrix-title">변환 행렬</summary>
-        <div class="matrix-content">
-          <label for="matrix-frame">좌표계 선택</label>
-          <select id="matrix-frame"></select>
-          <p class="hint">저장된 좌표계 기준 · 열벡터 · 행 우선 출력<br>이동 단위: STL 좌표와 동일 (미터 STL이면 m)</p>
-          <div class="matrix-heading"><label for="matrix-forward">T_STL_from_frame</label><button type="button" data-copy="matrix-forward" aria-label="T_STL_from_frame 복사">복사</button></div>
-          <p class="matrix-equation">p_STL = T_STL_from_frame × p_frame</p>
-          <textarea id="matrix-forward" readonly rows="6" spellcheck="false" aria-label="추가 좌표계에서 STL 좌표계로 변환하는 4×4 행렬"></textarea>
-          <div class="matrix-heading"><label for="matrix-inverse">T_frame_from_STL (역행렬)</label><button type="button" data-copy="matrix-inverse" aria-label="T_frame_from_STL 역행렬 복사">복사</button></div>
-          <p class="matrix-equation">p_frame = T_frame_from_STL × p_STL</p>
-          <textarea id="matrix-inverse" readonly rows="6" spellcheck="false" aria-label="STL 좌표계에서 추가 좌표계로 변환하는 4×4 역행렬"></textarea>
-          <p class="hint">축 길이는 행렬에 영향을 주지 않습니다.<br>복사 형식: JSON 배열 / NumPy 배열로 변환 가능</p>
-          <p id="matrix-message" role="status" aria-live="polite"></p>
-        </div>
-      </details>
-      <div id="empty"><div class="empty-icon">◇</div><h2>여기에 STL 파일을 놓으세요</h2><p>왼쪽의 ‘STL 파일 열기’로도 시작할 수 있습니다.</p></div>
+      <div id="empty"><h2>STL 파일을 끌어 놓으세요</h2><p>또는 상단에서 파일 열기 · 최대 100 MB</p></div>
       <div id="drop">파일을 놓아 열기</div>
       <p id="message" role="status" aria-live="polite"></p>
       <div class="controls-help">드래그 <b>회전</b><span>·</span> 휠 <b>확대 / 축소</b><span>·</span> 우클릭 드래그 <b>이동</b></div>
     </section>
+    <details id="matrix-panel" hidden open>
+      <summary id="matrix-title">변환 행렬</summary>
+      <div class="matrix-content">
+        <label for="matrix-frame">좌표계 선택</label>
+        <select id="matrix-frame"></select>
+        <p class="hint">열벡터 기준 · 이동 단위: STL 원본 좌표</p>
+        <div class="matrix-heading"><label for="matrix-forward">T_STL_from_frame</label><button type="button" data-copy="matrix-forward" aria-label="T_STL_from_frame 복사">복사</button></div>
+        <p class="matrix-equation">p_STL = T_STL_from_frame × p_frame</p>
+        <textarea id="matrix-forward" readonly rows="6" spellcheck="false" aria-label="추가 좌표계에서 STL 좌표계로 변환하는 4×4 행렬"></textarea>
+        <div class="matrix-heading"><label for="matrix-inverse">T_frame_from_STL (역행렬)</label><button type="button" data-copy="matrix-inverse" aria-label="T_frame_from_STL 역행렬 복사">복사</button></div>
+        <p class="matrix-equation">p_frame = T_frame_from_STL × p_STL</p>
+        <textarea id="matrix-inverse" readonly rows="6" spellcheck="false" aria-label="STL 좌표계에서 추가 좌표계로 변환하는 4×4 역행렬"></textarea>
+        <p class="hint">복사 형식: JSON 배열</p>
+        <p id="matrix-message" role="status" aria-live="polite"></p>
+      </div>
+    </details>
   </main>
   <script type="module">
-    import('./viewer.js?v=20261210-matrix-1').catch(error => {
+    import('./viewer.js?v=20261210-json-import-1').catch(error => {
       document.querySelector('#message').textContent = '뷰어를 시작할 수 없습니다. WebGL을 지원하는 브라우저와 로컬 HTTP 서버를 사용해 주세요.';
       document.querySelector('#state').textContent = '시작 실패';
       console.error(error);

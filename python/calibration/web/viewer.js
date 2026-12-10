@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { parseSTL } from './model.js';
-import { updateFrame, frameTransforms, formatMatrix } from './frames.js?v=20261210-matrix-1';
+import { updateFrame, frameTransforms, formatMatrix, parseFrameFile } from './frames.js?v=20261210-files-1';
 
 const $ = id => document.getElementById(id);
 const viewport = $('viewport');
@@ -25,6 +25,61 @@ const frames = [];
 let editingFrame = null, frameNumber = 1;
 let matrixFrame = null;
 const frameForm = $('frame-form');
+let currentFile = null, dirty = false, formDirty = false, editRevision = 0;
+let folderFiles = [];
+const fileLocations = new Map();
+const inferredLocations = new WeakMap();
+let saving = false;
+const filePath = file => fileLocations.get(file)?.path || inferredLocations.get(file)?.path || file.webkitRelativePath || file.name;
+const sidecarPath = file => filePath(file).replace(/\.stl$/i, '.frames.json');
+const folderAccessHelp = '폴더 선택이 취소되었거나 접근 권한이 승인되지 않았습니다. 폴더를 선택했는데도 이 메시지가 나오면 VS Code 밖의 Chrome/Edge에서 같은 주소를 열어 주세요.';
+
+function updateSaveStatus() {
+  $('frames-export').disabled = !mesh || saving;
+  $('frames-import').disabled = !mesh || saving;
+  $('frames-status').textContent = dirty || formDirty ? '저장하지 않은 변경 있음' : '';
+}
+
+function markDirty() {
+  editRevision++;
+  dirty = true;
+  updateSaveStatus();
+}
+
+function restoreModelSelection() {
+  const select = $('folder-model');
+  const path = currentFile ? filePath(currentFile) : '';
+  select.value = Array.from(select.options).some(option => option.value === path) ? path : '';
+}
+
+function addFrame(values, visible = true, helper = new THREE.AxesHelper(1)) {
+  updateFrame(helper, values);
+  helper.visible = visible;
+  const label = document.createElement('span');
+  label.className = 'frame-label';
+  label.textContent = values.name;
+  label.hidden = !visible;
+  viewport.append(label);
+  const frame = { axes: helper, label, values };
+  frames.push(frame);
+  scene.add(helper);
+  return frame;
+}
+
+function removeFrame(frame) {
+  scene.remove(frame.axes);
+  frame.axes.geometry.dispose();
+  frame.axes.material.dispose();
+  frame.label.remove();
+  frames.splice(frames.indexOf(frame), 1);
+}
+
+function replaceFrames(savedFrames) {
+  for (const frame of [...frames]) removeFrame(frame);
+  matrixFrame = null;
+  frameNumber = savedFrames.length + 1;
+  for (const { visible, ...values } of savedFrames) addFrame(values, visible);
+}
 
 function fit() {
   if (!mesh) return;
@@ -58,21 +113,93 @@ new ResizeObserver(() => {
   camera.updateProjectionMatrix();
 }).observe(viewport);
 
-async function openFile(file) {
-  if (!file) return;
+function savingBlocksModelChange() {
+  if (!saving) return false;
+  $('message').textContent = '저장 중입니다. 저장이 끝난 뒤 모델을 열어 주세요.';
+  $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
+  restoreModelSelection();
+  return true;
+}
+
+async function sameFileContents(first, second) {
+  if (first.size !== second.size) return false;
+  const chunkSize = 1024 * 1024;
+  for (let offset = 0; offset < first.size; offset += chunkSize) {
+    const buffers = await Promise.all([first, second].map(file => file.slice(offset, offset + chunkSize).arrayBuffer()));
+    const left = new Uint8Array(buffers[0]), right = new Uint8Array(buffers[1]);
+    if (!left.every((byte, index) => byte === right[index])) return false;
+  }
+  return true;
+}
+
+async function resolveFileLocation(file) {
+  if (fileLocations.has(file)) return fileLocations.get(file);
+  if (file.webkitRelativePath) return null;
+  let match = null;
+  for (const [knownFile, location] of fileLocations) {
+    if (knownFile.name !== file.name || knownFile.size !== file.size || !location.directory) continue;
+    let sameContents;
+    try { sameContents = await sameFileContents(file, knownFile); }
+    catch { continue; } // A previously selected File may be stale after a disk change.
+    if (!sameContents) continue;
+    if (match && match.directory !== location.directory) {
+      if (!match.directory.isSameEntry || !await match.directory.isSameEntry(location.directory)) return null;
+    }
+    match = location;
+  }
+  if (!match || !window.confirm(`이전에 연 ${match.path}와 이름·내용이 같습니다. 해당 폴더의 좌표계를 불러올까요?`)) return null;
+  inferredLocations.set(file, match);
+  return match;
+}
+
+async function openFile(file, companion = null) {
+  if (!file || savingBlocksModelChange()) return;
   const id = ++loadId;
+  const revision = editRevision;
+  if ((dirty || formDirty) && !window.confirm('저장하지 않은 좌표계 변경이 있습니다. 변경 내용을 버리고 다른 모델을 열까요?')) {
+    $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
+    restoreModelSelection();
+    return;
+  }
   $('message').textContent = '';
   if (!/\.stl$/i.test(file.name) || file.size > 100 * 1024 * 1024) {
     $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
     $('message').textContent = '100 MB 이하의 .stl 파일을 선택해 주세요.';
+    restoreModelSelection();
     return;
   }
   $('state').textContent = '불러오는 중…';
   let geometry;
+  let failure = '파일을 열 수 없습니다. 올바른 STL 파일인지 확인해 주세요.';
   try {
     const buffer = await file.arrayBuffer();
     if (id !== loadId) return;
     geometry = parseSTL(buffer);
+    let savedFrames = [];
+    const directory = (companion ? fileLocations.get(file) : await resolveFileLocation(file))?.directory;
+    if (directory && !companion) {
+      failure = '좌표계 파일을 읽을 수 없습니다. 폴더 접근 권한을 확인해 주세요.';
+      try {
+        const handle = await directory.getFileHandle(file.name.replace(/\.stl$/i, '.frames.json'));
+        companion = await handle.getFile();
+      } catch (error) {
+        if (error.name !== 'NotFoundError') throw error;
+        companion = null;
+      }
+    }
+    if (companion) {
+      failure = '좌표계 파일을 읽을 수 없습니다. JSON 형식과 입력값을 확인해 주세요.';
+      if (companion.size > 5 * 1024 * 1024) throw Error('좌표계 파일은 5 MB 이하여야 합니다.');
+      savedFrames = parseFrameFile(await companion.text());
+    }
+    if (id !== loadId || savingBlocksModelChange()) { geometry.dispose(); return; }
+    if (revision !== editRevision && (dirty || formDirty) &&
+        !window.confirm('모델을 불러오는 동안 좌표계가 변경되었습니다. 변경 내용을 버리고 다른 모델을 열까요?')) {
+      geometry.dispose();
+      $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
+      restoreModelSelection();
+      return;
+    }
     const size = geometry.boundingBox.getSize(new THREE.Vector3());
     center = geometry.boundingBox.getCenter(new THREE.Vector3());
     radius = size.length() / 2;
@@ -80,10 +207,10 @@ async function openFile(file) {
     for (const helper of [grid, axes]) {
       if (helper) { scene.remove(helper); helper.geometry.dispose(); helper.material.dispose(); }
     }
-    if (!mesh) {
-      frameForm.elements.namedItem('size').value = Number((radius * 0.4).toPrecision(5));
-      $('frame-message').textContent = '';
-    }
+    replaceFrames(savedFrames);
+    resetFrameForm();
+    dirty = false;
+    currentFile = file;
     mesh = new THREE.Mesh(geometry, material);
     scene.add(mesh);
     grid = new THREE.GridHelper(radius * 3, 20, 0x4a627d, 0x26384d);
@@ -101,16 +228,27 @@ async function openFile(file) {
     $('fit').disabled = false;
     $('frame-fields').disabled = false;
     $('state').textContent = '모델 표시 중';
+    renderFrameList();
+    updateSaveStatus();
+    $('frames-status').textContent = companion
+      ? `${companion.name} · 좌표계 ${savedFrames.length}개 불러옴`
+      : directory || file.webkitRelativePath
+        ? `${file.name.replace(/\.stl$/i, '.frames.json')} 없음`
+        : '좌표계 자동 복원: 폴더 열기 또는 STL과 JSON을 함께 선택하세요.';
+    restoreModelSelection();
     fit();
   } catch (error) {
+    geometry?.dispose();
     if (id !== loadId) return;
     $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
-    $('message').textContent = '파일을 열 수 없습니다. 올바른 STL 파일인지 확인해 주세요.';
+    $('message').textContent = failure;
+    restoreModelSelection();
     console.error(error);
   }
 }
 
 function resetFrameForm() {
+  formDirty = false;
   editingFrame = null;
   frameForm.reset();
   frameForm.elements.namedItem('name').value = `Frame ${frameNumber}`;
@@ -118,6 +256,7 @@ function resetFrameForm() {
   $('frame-save').textContent = '좌표계 추가';
   $('frame-cancel').hidden = true;
   $('frame-message').textContent = '';
+  updateSaveStatus();
 }
 
 function renderMatrices() {
@@ -174,6 +313,7 @@ function renderFrameList() {
     visible.addEventListener('change', () => {
       frame.axes.visible = visible.checked;
       frame.label.hidden = !visible.checked;
+      markDirty();
     });
     const name = document.createElement('span');
     name.textContent = frame.values.name;
@@ -190,17 +330,16 @@ function renderFrameList() {
           matrixFrame = frame;
           renderMatrices();
           editingFrame = frame;
+          formDirty = false;
+          updateSaveStatus();
           for (const [key, value] of Object.entries(frame.values)) frameForm.elements.namedItem(key).value = value;
           $('frame-save').textContent = '변경 저장';
           $('frame-cancel').hidden = false;
           $('frame-message').textContent = '';
           frameForm.elements.namedItem('name').focus();
         } else {
-          scene.remove(frame.axes);
-          frame.axes.geometry.dispose();
-          frame.axes.material.dispose();
-          frame.label.remove();
-          frames.splice(frames.indexOf(frame), 1);
+          removeFrame(frame);
+          markDirty();
           if (editingFrame === frame) resetFrameForm();
           renderFrameList();
         }
@@ -235,24 +374,195 @@ frameForm.addEventListener('submit', event => {
     editingFrame.values = values;
     editingFrame.label.textContent = values.name;
   } else {
-    const label = document.createElement('span');
-    label.className = 'frame-label';
-    label.textContent = values.name;
-    viewport.append(label);
-    matrixFrame = { axes: helper, label, values };
-    frames.push(matrixFrame);
-    scene.add(helper);
+    matrixFrame = addFrame(values, true, helper);
     frameNumber++;
   }
   resetFrameForm();
+  markDirty();
   renderFrameList();
-  fit();
 });
 $('frame-cancel').addEventListener('click', resetFrameForm);
 
-$('file').addEventListener('change', event => {
-  openFile(event.target.files[0]);
+function openModel(file) {
+  const companion = fileLocations.has(file) ? null
+    : folderFiles.find(candidate => filePath(candidate) === sidecarPath(file));
+  return openFile(file, companion);
+}
+
+function setFolderFiles(files) {
+  ++loadId;
+  $('state').textContent = mesh ? '모델 표시 중' : '준비됨';
+  folderFiles = files;
+  const models = folderFiles.filter(file => /\.stl$/i.test(file.name))
+    .sort((a, b) => filePath(a).localeCompare(filePath(b)));
+  const select = $('folder-model');
+  select.replaceChildren(new Option('모델을 선택하세요', ''));
+  for (const file of models) select.add(new Option(filePath(file), filePath(file)));
+  $('folder-models').hidden = !models.length;
+  restoreModelSelection();
+  if (models.length === 1) openModel(models[0]);
+  if (!models.length) $('message').textContent = '선택한 폴더에 STL 파일이 없습니다.';
+}
+
+async function readDirectory(directory, path = directory.name) {
+  const files = [];
+  for await (const handle of directory.values()) {
+    const entryPath = `${path}/${handle.name}`;
+    if (handle.kind === 'directory') files.push(...await readDirectory(handle, entryPath));
+    else if (/\.stl$|\.frames\.json$/i.test(handle.name)) {
+      const file = await handle.getFile();
+      fileLocations.set(file, { directory, path: entryPath });
+      files.push(file);
+    }
+  }
+  return files;
+}
+
+$('folder-open').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker) { $('folder').click(); return; }
+  try {
+    const directory = await window.showDirectoryPicker({ id: 'stl-models', mode: 'readwrite' });
+    const id = ++loadId;
+    const files = await readDirectory(directory);
+    if (id === loadId) setFolderFiles(files);
+  } catch (error) {
+    $('message').textContent = error.name === 'AbortError' ? folderAccessHelp : `폴더를 열 수 없습니다: ${error.message}`;
+    console.error('폴더 열기 실패', error);
+  }
+});
+$('folder').addEventListener('change', event => {
+  const files = Array.from(event.target.files);
   event.target.value = '';
+  setFolderFiles(files);
+});
+$('folder-model').addEventListener('change', event => {
+  const file = folderFiles.find(file => filePath(file) === event.target.value);
+  if (file) openModel(file);
+  else restoreModelSelection();
+});
+async function importFrameFile(file) {
+  if (!file) return;
+  if (!currentFile) { $('message').textContent = 'STL 파일을 먼저 열어 주세요.'; return; }
+  if (savingBlocksModelChange()) return;
+  const target = currentFile;
+  const id = ++loadId;
+  const revision = editRevision;
+  $('state').textContent = '모델 표시 중';
+  if ((dirty || formDirty) && !window.confirm('현재 좌표계를 JSON 파일의 내용으로 교체할까요? 저장하지 않은 변경은 사라집니다.')) return;
+  try {
+    if (file.size > 5 * 1024 * 1024) throw Error('좌표계 파일은 5 MB 이하여야 합니다.');
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (data?.model && data.model !== target.name) throw Error(`다른 모델의 좌표계입니다: ${data.model}`);
+    const savedFrames = parseFrameFile(text);
+    if (id !== loadId || currentFile !== target || savingBlocksModelChange()) return;
+    if (revision !== editRevision && (dirty || formDirty) &&
+        !window.confirm('JSON을 읽는 동안 좌표계가 변경되었습니다. JSON 내용으로 교체할까요?')) return;
+    replaceFrames(savedFrames);
+    resetFrameForm();
+    dirty = false;
+    renderFrameList();
+    updateSaveStatus();
+    $('message').textContent = '';
+    $('frames-status').textContent = `${file.name} · 좌표계 ${savedFrames.length}개 불러옴`;
+  } catch (error) {
+    if (id !== loadId || currentFile !== target) return;
+    $('frames-status').textContent = `좌표계 불러오기 실패: ${error.message}`;
+    console.error('좌표계 불러오기 실패', error);
+  }
+}
+
+$('frames-import').addEventListener('click', () => $('frames-file').click());
+$('frames-file').addEventListener('change', event => {
+  importFrameFile(event.target.files[0]);
+  event.target.value = '';
+});
+
+function openSelectedFiles(files) {
+  const selected = Array.from(files);
+  const file = selected.find(candidate => /\.stl$/i.test(candidate.name));
+  if (!file) {
+    const json = selected.find(candidate => /\.json$/i.test(candidate.name));
+    if (json) return importFrameFile(json);
+    $('message').textContent = 'STL 또는 좌표계 JSON 파일을 선택해 주세요.';
+    return;
+  }
+  const companion = selected.find(candidate => candidate.name === file.name.replace(/\.stl$/i, '.frames.json'));
+  return openFile(file, companion);
+}
+
+$('file').addEventListener('change', event => {
+  openSelectedFiles(event.target.files);
+  event.target.value = '';
+});
+frameForm.addEventListener('input', () => {
+  editRevision++;
+  formDirty = true;
+  updateSaveStatus();
+  $('frame-cancel').hidden = false;
+});
+$('frames-export').addEventListener('click', async () => {
+  if (!currentFile || saving) return;
+  if (formDirty) {
+    $('frame-message').textContent = '입력 내용을 먼저 추가·변경 저장하거나 취소해 주세요.';
+    return;
+  }
+  const file = currentFile;
+  const revision = editRevision;
+  const name = file.name.replace(/\.stl$/i, '.frames.json');
+  const data = JSON.stringify({ version: 1, model: file.name,
+    frames: frames.map(frame => ({ ...frame.values, visible: frame.axes.visible })) }, null, 2) + '\n';
+  saving = true;
+  updateSaveStatus();
+  let writable;
+  let stage = '폴더 선택';
+  try {
+    let directory = fileLocations.get(file)?.directory;
+    if (!directory) {
+      if (!window.showDirectoryPicker) throw Error('직접 저장을 지원하는 Chrome 또는 Edge에서 폴더 열기를 사용해 주세요.');
+      directory = await window.showDirectoryPicker({ id: 'stl-models', mode: 'readwrite' });
+      stage = 'STL 확인';
+      try {
+        const modelHandle = await directory.getFileHandle(file.name);
+        if (!await sameFileContents(file, await modelHandle.getFile())) {
+          throw Error('같은 이름의 다른 STL 파일입니다. 원본 STL이 있는 폴더를 선택해 주세요.');
+        }
+      }
+      catch (error) {
+        if (error.name === 'NotFoundError') throw Error(`${file.name}이 있는 폴더를 선택해 주세요.`);
+        throw error;
+      }
+      fileLocations.set(file, { directory, path: filePath(file) });
+    }
+    stage = '저장 파일 열기';
+    const handle = await directory.getFileHandle(name, { create: true });
+    writable = await handle.createWritable();
+    stage = '파일 쓰기';
+    await writable.write(data);
+    stage = '저장 확정';
+    await writable.close();
+    writable = null;
+    if (currentFile === file) {
+      if (editRevision === revision && !formDirty) dirty = false;
+      updateSaveStatus();
+      $('frames-status').textContent = `${directory.name}/${name} 저장 완료${dirty || formDirty ? ' · 이후 변경은 미저장' : ''}`;
+    }
+  } catch (error) {
+    if (writable) { try { await writable.abort(); } catch {} }
+    console.error('좌표계 저장 실패', stage, error);
+    if (currentFile === file) {
+      $('frames-status').textContent = stage === '폴더 선택' && error.name === 'AbortError'
+        ? `저장되지 않았습니다. ${folderAccessHelp}`
+        : `저장 실패 (${stage}): ${error.message} [${error.name}]`;
+    }
+  } finally {
+    saving = false;
+    $('frames-export').disabled = !mesh;
+    $('frames-import').disabled = !mesh;
+  }
+});
+window.addEventListener('beforeunload', event => {
+  if (dirty || formDirty) { event.preventDefault(); event.returnValue = ''; }
 });
 $('fit').addEventListener('click', fit);
 $('wireframe').addEventListener('change', event => { material.wireframe = event.target.checked; });
@@ -272,7 +582,7 @@ window.addEventListener('drop', event => {
   event.preventDefault();
   dragDepth = 0;
   viewport.classList.remove('dragging');
-  openFile(event.dataTransfer.files[0]);
+  openSelectedFiles(event.dataTransfer.files);
 });
 renderer.domElement.addEventListener('webglcontextlost', event => {
   event.preventDefault();

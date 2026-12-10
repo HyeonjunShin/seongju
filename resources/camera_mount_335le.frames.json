@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "model": "camera_mount_335le.stl",
+  "frames": [
+    {
+      "name": "camera",
+      "x": 0.07215,
+      "y": -0.0379,
+      "z": 0.04505,
+      "roll": 20,
+      "pitch": 0,
+      "yaw": 90,
+      "size": 0.042106,
+      "visible": true
+    }
+  ]
+}
