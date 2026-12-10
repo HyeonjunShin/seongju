@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>STL checks</title>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<pre id="result">RUNNING</pre>
+<script type="module">
+try {
+  const { parseSTL } = await import('./model.js');
+  const assert = (value, message) => { if (!value) throw Error(message); };
+  const THREE = await import('three');
+  const { updateFrame, frameTransforms, formatMatrix } = await import('./frames.js?v=20261210-matrix-1');
+  const axes = new THREE.AxesHelper(1);
+  updateFrame(axes, { x: 1, y: 2, z: 3, roll: 90, pitch: 90, yaw: 90, size: 2 });
+  axes.updateMatrixWorld(true);
+  const point = new THREE.Vector3(1, 2, 3).applyMatrix4(axes.matrixWorld);
+  assert(point.distanceTo(new THREE.Vector3(7, 6, 1)) < 1e-10, 'Fixed X-Y-Z rotation, scale, translation');
+  const { forward, inverse } = frameTransforms(axes);
+  assert(new THREE.Vector3(1, 2, 3).applyMatrix4(forward).distanceTo(new THREE.Vector3(4, 4, 2)) < 1e-10, 'Rigid transform excludes axis display length');
+  const identity = forward.clone().multiply(inverse);
+  assert(identity.elements.every((n, i) => Math.abs(n - (i % 5 === 0 ? 1 : 0)) < 1e-10), 'Forward and inverse agree');
+  const rows = JSON.parse(formatMatrix(forward));
+  assert(rows[0][3] === 1 && rows[1][3] === 2 && rows[2][3] === 3, 'Row-major translation column');
+  assert(JSON.stringify(rows[3]) === '[0,0,0,1]', 'Homogeneous final row');
+  const original = formatMatrix(forward);
+  axes.scale.setScalar(0.005);
+  assert(formatMatrix(frameTransforms(axes).forward) === original, 'Axis length does not change calibration matrix');
+  for (const invalid of [{ size: 0 }, { x: Infinity }, { yaw: NaN }]) {
+    let rejected = false;
+    try { updateFrame(axes, { x: 0, y: 0, z: 0, roll: 0, pitch: 0, yaw: 0, size: 1, ...invalid }); } catch { rejected = true; }
+    assert(rejected, 'Invalid frame rejected');
+  }
+  axes.geometry.dispose(); axes.material.dispose();
+  const ascii = new TextEncoder().encode(`solid test
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 2 0 0
+vertex 0 3 0
+endloop
+endfacet
+endsolid test`).buffer;
+  const geometry = parseSTL(ascii);
+  assert(geometry.attributes.position.count === 3, 'ASCII triangle');
+  assert(geometry.boundingBox.max.x === 2 && geometry.boundingBox.max.y === 3, 'Original bounds');
+  geometry.dispose();
+  const binary = new ArrayBuffer(134);
+  const view = new DataView(binary);
+  view.setUint32(80, 1, true);
+  view.setFloat32(108, 2, true);
+  view.setFloat32(124, 3, true);
+  const mesh = parseSTL(binary);
+  assert(mesh.attributes.position.count === 3, 'Binary triangle');
+  mesh.dispose();
+  for (const invalid of [new ArrayBuffer(0), new TextEncoder().encode('not an STL').buffer, binary.slice(0, 100)]) {
+    let rejected = false;
+    try { parseSTL(invalid); } catch { rejected = true; }
+    assert(rejected, 'Invalid STL must be rejected');
+  }
+  view.setFloat32(108, NaN, true);
+  let rejected = false;
+  try { parseSTL(binary); } catch { rejected = true; }
+  assert(rejected, 'Non-finite vertices must be rejected');
+  const frame = document.createElement('iframe');
+  frame.style = 'width:1100px;height:1000px;border:0';
+  frame.src = './';
+  document.body.append(frame);
+  await new Promise(resolve => frame.onload = resolve);
+  const doc = frame.contentDocument;
+  const waitFor = async predicate => {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('Viewer timeout: ' + doc.querySelector('#message').textContent);
+  };
+  await waitFor(() => doc.querySelector('canvas'));
+  assert(doc.querySelector('#frame-save').matches(':disabled'), 'Frame form disabled before STL load');
+  const select = (data, name) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([data], name));
+    doc.querySelector('#file').files = transfer.files;
+    doc.querySelector('#file').dispatchEvent(new Event('change'));
+  };
+  select(ascii, 'triangle.STL');
+  await waitFor(() => doc.querySelector('#state').textContent === '모델 표시 중');
+  assert(doc.querySelector('#triangles').textContent === '1', 'Viewer triangle count');
+  assert(doc.querySelector('#dimensions').textContent === '2 × 3 × 0', 'Viewer dimensions');
+  assert(doc.querySelector('#empty').hidden && !doc.querySelector('#fit').disabled, 'Viewer ready');
+  assert(!doc.querySelector('#frame-fields').disabled && doc.querySelector('#frame-save').matches(':enabled'), 'Frame form enabled after STL load');
+  const form = doc.querySelector('#frame-form');
+  form.elements.namedItem('name').value = 'Camera';
+  form.elements.namedItem('x').value = '0.5';
+  form.elements.namedItem('yaw').value = '90';
+  form.requestSubmit();
+  assert(doc.querySelectorAll('.frame-item').length === 1, 'Add coordinate frame');
+  assert(doc.querySelector('.frame-label').textContent === 'Camera', 'Frame label');
+  const matrixRows = () => JSON.parse(doc.querySelector('#matrix-forward').value);
+  assert(matrixRows()[0][3] === 0.5 && matrixRows()[2][3] === 0, 'Matrix panel shows selected frame');
+  assert(doc.querySelector('#matrix-title').textContent.includes('Camera'), 'Matrix title identifies frame');
+  assert(Math.abs(JSON.parse(doc.querySelector('#matrix-inverse').value)[1][3] - 0.5) < 1e-10, 'Inverse matrix panel direction');
+  doc.querySelector('[data-copy="matrix-forward"]').click();
+  await waitFor(() => doc.querySelector('#matrix-message').textContent.length > 0);
+  const matrixText = doc.querySelector('#matrix-forward');
+  assert(doc.querySelector('#matrix-message').textContent.includes('복사했습니다') ||
+    (matrixText.selectionStart === 0 && matrixText.selectionEnd === matrixText.value.length), 'Copy succeeds or selects matrix for manual copy');
+  form.elements.namedItem('size').value = '-1';
+  form.requestSubmit();
+  assert(doc.querySelectorAll('.frame-item').length === 1 && doc.querySelector('#frame-message').textContent.includes('양수'), 'Reject invalid axis length');
+  doc.querySelector('[data-action="edit"]').click();
+  assert(form.elements.namedItem('yaw').value === '90', 'Load frame for editing');
+  form.elements.namedItem('name').value = '<Camera 2>';
+  form.elements.namedItem('z').value = '1';
+  form.requestSubmit();
+  assert(doc.querySelector('.frame-label').textContent === '<Camera 2>', 'Edit name safely');
+  assert(doc.querySelectorAll('.frame-item').length === 1, 'Edit does not duplicate');
+  assert(matrixRows()[2][3] === 1, 'Matrix updates after editing position');
+  doc.querySelector('[data-action="edit"]').click();
+  form.elements.namedItem('name').value = 'discard';
+  doc.querySelector('#frame-cancel').click();
+  assert(doc.querySelector('.frame-label').textContent === '<Camera 2>', 'Cancel leaves frame unchanged');
+  form.elements.namedItem('name').value = 'Second frame';
+  form.requestSubmit();
+  assert(doc.querySelectorAll('.frame-item').length === 2, 'Multiple coordinate frames');
+  assert(matrixRows()[0][3] === 0, 'New frame selected in matrix panel');
+  const matrixSelect = doc.querySelector('#matrix-frame');
+  matrixSelect.selectedIndex = 0;
+  matrixSelect.dispatchEvent(new Event('change'));
+  assert(matrixRows()[0][3] === 0.5 && matrixRows()[2][3] === 1, 'Select a different frame matrix');
+  doc.querySelectorAll('[data-action="delete"]')[1].click();
+  const visible = doc.querySelector('.frame-item input');
+  visible.click();
+  assert(doc.querySelector('.frame-label').hidden, 'Hide coordinate frame');
+  visible.click();
+  const secondData = new DataTransfer();
+  secondData.items.add(new File([ascii], 'second.stl'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: secondData }));
+  await waitFor(() => doc.querySelector('#filename').textContent === 'second.stl');
+  assert(doc.querySelectorAll('.frame-item').length === 1, 'Keep frames on model replacement');
+  doc.querySelector('[data-action="delete"]').click();
+  assert(!doc.querySelector('.frame-item') && !doc.querySelector('.frame-label'), 'Delete coordinate frame');
+  assert(doc.querySelector('#matrix-panel').hidden && !doc.querySelector('#matrix-forward').value, 'Clear matrices when all frames removed');
+  doc.querySelector('#fit').click();
+  for (const id of ['wireframe', 'axes', 'grid']) doc.querySelector('#' + id).click();
+  select(new TextEncoder().encode('broken'), 'broken.stl');
+  await waitFor(() => doc.querySelector('#message').textContent.includes('파일을 열 수 없습니다'));
+  assert(doc.querySelector('#filename').textContent === 'second.stl', 'Keep previous model on invalid file');
+  view.setFloat32(108, 2, true);
+  const dropData = new DataTransfer();
+  dropData.items.add(new File([binary], 'binary.stl'));
+  frame.contentWindow.dispatchEvent(new DragEvent('drop', { dataTransfer: dropData }));
+  await waitFor(() => doc.querySelector('#filename').textContent === 'binary.stl');
+  assert(!doc.querySelector('#message').textContent, 'Successful drop clears error');
+  document.querySelector('#result').textContent = 'PASS: STL viewer; coordinate frames; rigid forward/inverse matrices, row-major output, selection, editing, copy/fallback, deletion, axis-length independence';
+} catch (error) {
+  document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
+}
+</script></html>
