@@ -25,6 +25,9 @@ class WebTest(unittest.TestCase):
             with urlopen(Request(root + '/command/reset', method='POST')) as response:
                 self.assertEqual(response.status, 204)
             self.assertEqual(server.commands.get_nowait(), 'reset')
+            with urlopen(Request(root + '/command/export-stl', method='POST')) as response:
+                self.assertEqual(response.status, 204)
+            self.assertEqual(server.commands.get_nowait(), 'export-stl')
             with self.assertRaises(HTTPError):
                 urlopen(Request(root + '/command/reset', method='POST', headers={'Origin': 'http://evil.example'}))
         finally:

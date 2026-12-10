@@ -7,7 +7,7 @@ class MappingTest(unittest.TestCase):
         from main import ORIGIN, MAXIMUM, VOXEL
         m = OccupancyMap(ORIGIN, MAXIMUM, VOXEL)
         self.assertEqual(VOXEL, .01)
-        self.assertEqual(m.shape, (40, 201, 120))
+        self.assertEqual(m.shape, (100, 300, 150))
         np.testing.assert_array_less(np.asarray(MAXIMUM) - 1e-6, m.origin + np.asarray(m.shape[::-1]) * VOXEL)
 
     def test_surface_occlusion_color_and_duplicate(self):
