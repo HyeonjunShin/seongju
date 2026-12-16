@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "model": "gripper.stl",
+  "frames": [
+    {
+      "name": "camera",
+      "x": 0.08018,
+      "y": -0.0449,
+      "z": 0.06722,
+      "roll": 20,
+      "pitch": 0,
+      "yaw": 90,
+      "size": 0.062827,
+      "visible": true
+    },
+    {
+      "name": "suction_cup",
+      "x": 0,
+      "y": 0,
+      "z": 0.255,
+      "roll": 0,
+      "pitch": 0,
+      "yaw": 0,
+      "size": 0.062827,
+      "visible": true
+    }
+  ]
+}
