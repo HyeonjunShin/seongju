@@ -9,12 +9,18 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'python/module_detection'))
-from object_pose import RGB_K, RGB_DISTORTION, T_FLANGE_CAMERA, base_from_flange
+from object_pose import RGB_K, RGB_DISTORTION, base_from_flange
 from mapping import OccupancyMap
 
-ORIGIN = (0., -1.04, -.3)
-MAXIMUM = (1.2, .97, .1)
+ORIGIN = (0., -1.5, -.6)
+MAXIMUM = (1.5, 1.5, .4)
 VOXEL = .01
+T_FLANGE_CAMERA = np.array([
+    [2.22044604925e-16, -0.939692620786, 0.342020143326, 0.07215],
+    [1, 2.22044604925e-16, -8.32667268469e-17, -0.0379],
+    [2.77555756156e-17, 0.342020143326, 0.939692620786, 0.04505],
+    [0, 0, 0, 1],
+], dtype=np.float64)
 
 def run(shm, stop, snapshots, commands, args):
     camera, track, pose = shm.camera(), shm.track(), shm.pose()
@@ -44,6 +50,19 @@ def run(shm, stop, snapshots, commands, args):
                                 roi_max=grid.maximum, voxel_size_m=grid.voxel, coordinate_frame='robot_base',
                                 color_format='RGB', array_order='ZYX', format_version=1)
             print('saved', filename, flush=True)
+        elif command == 'export-stl':
+            from stl_export import export_stl
+            path = Path(__file__).parent / 'output'
+            path.mkdir(exist_ok=True)
+            filename = path / f'map_{time.time_ns()}.stl'
+            try:
+                occupied = grid.log_odds >= np.log(.7 / .3)
+                if args.backend == 'cuda':
+                    occupied = occupied.cpu().numpy()
+                triangles = export_stl(filename, occupied, grid.origin, grid.voxel)
+                print(f'STL saved: {filename} ({triangles} triangles; coordinates in metres)', flush=True)
+            except (OSError, ValueError) as error:
+                print(f'STL export failed: {error}', file=sys.stderr, flush=True)
         seg = track.read_segmentation()
         seq = seg['sequence_id']
         if not seq or seq <= last_seen:

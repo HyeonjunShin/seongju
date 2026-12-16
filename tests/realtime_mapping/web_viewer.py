@@ -65,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         path = urlsplit(self.path).path
-        if path not in ('/command/reset', '/command/save'):
+        if path not in ('/command/reset', '/command/save', '/command/export-stl'):
             self.send_error(404)
             return
         try:

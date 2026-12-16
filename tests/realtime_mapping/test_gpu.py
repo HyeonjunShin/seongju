@@ -8,7 +8,7 @@ class GPUMapTest(unittest.TestCase):
     def test_default_grid_covers_roi(self):
         from main import ORIGIN, MAXIMUM, VOXEL
         grid = GPUOccupancyMap(ORIGIN, MAXIMUM, VOXEL, device="cpu")
-        self.assertEqual(grid.shape, (40, 201, 120))
+        self.assertEqual(grid.shape, (100, 300, 150))
 
     def test_distortion_fold_does_not_create_false_observation(self):
         k = np.array([[408.187, 0, 423.758], [0, 408.422, 267.838], [0, 0, 1.]])
