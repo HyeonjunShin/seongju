@@ -40,7 +40,12 @@ Supervisor와 카메라 생산자가 실행 중인 상태에서:
 화면에는 마스크/박스, `ID`, 검출 점수, 가림 판정과 처리 시간이 표시됩니다.
 Ctrl+C/SIGTERM 또는 화면의 q/Esc로 종료합니다.
 
-기본 모델은 `melon_convnext_small_fp16_rgb.onnx`, 장치는 CUDA입니다.
+`main.py`의 기본 모델은 `/media/uon/EXT_SSD/model/onnx/pipeline_848_fp32.onnx`, 장치는 CUDA입니다.
+현재 FP16 pipeline 모델은 박스 좌표가 이미지 끝으로 잘려 추적되지 않으므로 FP32를 사용합니다.
+다른 pipeline 모델이나 기존 모델은 `--model /path/to/model.onnx`로 지정할 수 있습니다.
+pipeline 모델의 전처리와 마스크 복원, NMS는 ONNX 내부에서 수행합니다.
+`--confidence`는 모델이 이미 반환한 검출 결과에 적용되므로 모델 내부에서
+제거된 낮은 점수의 검출을 복구하지는 못합니다.
 `requirements-cuda.txt`의 GPU 의존성 및 `supervision==0.30.9`가 필요합니다.
 이 버전의 ByteTrack API를 고정해 사용합니다.
 
@@ -57,7 +62,7 @@ ByteTrack 내부 규칙에 따라 약 0.9 이상이 필요합니다. 낮은 점�
 
 `shm.track().read_segmentation()`은 최신 처리 프레임의 `sequence_id`,
 `timestamp_image`(depth 촬영 시각, µs), `tracker_ids`, `scores`, `bboxes`,
-`masks`를 반환합니다. 추적 ID가 부여된 객체만 최대 20개 포함합니다.
+`masks`를 반환합니다. 추적 ID가 부여된 객체를 프레임당 최대 100개 포함합니다.
 `bboxes`는 원본 이미지의 xyxy 픽셀 좌표이고, `masks`는 객체별
 `uint8[N, 530, 848]` 이진 배열입니다. 객체가 없으면 N은 0입니다.
 TrackBuffer의 pose와 segmentation은 각각 별도로 갱신하므로, 함께 사용할 때는

@@ -1,4 +1,4 @@
-"""Read-only local web viewer for the running shared-memory processes."""
+"""Local robot monitor with an embedded mapping viewer."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,13 +6,15 @@ import json
 from pathlib import Path
 import sys
 import time
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
 import system_shm_py
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mapping_viewer_backend import MappingViewerBackend
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python/module_detection"))
-from object_pose import T_FLANGE_CAMERA, base_from_flange, camera_rays
 
 
 def encode_frame(frame, kind):
@@ -67,8 +69,6 @@ def snapshot(camera, robot, state, track):
             "pose": obj.pose.tolist(),
         },
         "camera": None,
-        "points": [],
-        "camera_pose": None,
     }
     if pose is not None:
         result["robot"] = {
@@ -87,98 +87,40 @@ def snapshot(camera, robot, state, track):
             "timestamp_depth": frame.timestamp_depth,
             "center_depth_mm": int(depth[depth.shape[0] // 2, depth.shape[1] // 2]),
         }
-        aligned = robot.read_at(frame.timestamp_depth)
-        if aligned is not None:
-            transform = base_from_flange(aligned.pose) @ T_FLANGE_CAMERA
-            result["camera_pose"] = transform.tolist()
-            rows, cols = np.mgrid[0:530:10, 0:848:10]
-            z = depth[rows, cols].astype(float).ravel() * 0.001
-            rays = camera_rays()[rows, cols].reshape(-1, 2)
-            valid = z > 0
-            xyz = np.column_stack((rays[valid] * z[valid, None], z[valid]))
-            xyz = xyz @ transform[:3, :3].T + transform[:3, 3]
-            result["points"] = np.round(xyz, 4).tolist()
     return result
 
 
 HTML = r"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Robot Monitor</title><style>
-:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0a111b; color: #e7eff7; }
-* { box-sizing: border-box; }
-body { margin: 0 auto; padding: clamp(14px, 1vw, 36px); max-width: 3840px; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-h1 { font-size: clamp(24px, 1.1vw, 40px); margin: 0; }
-h2 { font-size: clamp(14px, .58vw, 21px); color: #a4b8c9; margin: 0 0 12px; letter-spacing: .06em; }
-small, .muted { color: #91a6b8; }
-small { font-size: clamp(12px, .5vw, 18px); }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(14px, .65vw, 24px); margin-top: 16px; align-items: start; }
-.views { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); overflow-x: auto; margin-top: 16px; }
-.views.scenes { grid-template-columns: repeat(2, minmax(360px, 1fr)); }
-.views section { min-width: 0; }
-.views .meta { padding: 0 8px; }
-.views img, .views canvas.scene { border-radius: 0; }
-.card { background: #142130; border: 1px solid #26394b; border-radius: 10px; padding: clamp(16px, .7vw, 26px); min-width: 0; }
-img, canvas.scene { width: 100%; display: block; background: #080f18; border-radius: 5px; aspect-ratio: 848/530; object-fit: contain; }
-table { width: 100%; border-collapse: collapse; font-size: clamp(13px, .52vw, 20px); font-variant-numeric: tabular-nums; }
-th, td { padding: .48em .6em; border-bottom: 1px solid #253b4e; text-align: right; }
-th:first-child, td:first-child { text-align: left; }
-th { color: #93aabd; font-weight: 500; }
-td { color: #edf5fb; }
-.tablewrap { overflow-x: auto; }
-.status { color: #69d7b1; }
-.bad { color: #ff9f8f; }
-.badge { font-size: clamp(12px, .5vw, 18px); padding: 5px 10px; border: 1px solid #385063; border-radius: 20px; }
-.meta { display: flex; gap: 16px; flex-wrap: wrap; font-size: clamp(12px, .48vw, 18px); color: #9bb1c2; margin-top: 10px; }
-.wide { grid-column: 1 / -1; }
-.subgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.bars { display: grid; gap: 8px; }
-.barrow { display: grid; grid-template-columns: 3em 1fr 5em; gap: 8px; align-items: center; font-size: clamp(12px, .5vw, 19px); }
-.track { height: .65em; border-radius: 8px; background: #293c4e; overflow: hidden; }
-.fill { height: 100%; background: #57cbb3; border-radius: 8px; }
-.val { text-align: right; font-variant-numeric: tabular-nums; }
-.matrix td { font-family: monospace; }
-@media (min-width: 2200px) {
-  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .wide { grid-column: span 2; }
-}
-@media (max-width: 800px) {
-  .grid, .subgrid { grid-template-columns: 1fr; }
-  .wide { grid-column: auto; }
-  header { align-items: flex-start; }
-}
-</style></head><body><header><div><span id="loop-timing" class="badge muted">뷰어 갱신 대기 중</span> <span id="connection" class="badge muted">연결 중</span></div></header>
-<div class="views"><section><img src="/stream/color" alt="카메라 영상 대기 중"><div id="camera" class="meta"></div></section><section><img src="/stream/depth" alt="깊이 영상 대기 중"><div class="meta">검정색은 유효하지 않은 깊이입니다</div></section>
-<section><img src="/stream/segmentation" alt="검출 결과 대기 중"><div class="meta">객체별 마스크 · 박스 · ID · score (영상과 프레임이 다를 수 있음)</div></section>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#0b111a;color:#e4edf5}
+*{box-sizing:border-box} body{margin:0 auto;max-width:3840px;padding:18px 22px}
+.top{display:grid;grid-template-columns:repeat(3,minmax(0,1.2fr)) minmax(250px,.9fr);gap:16px;align-items:start}
+section{min-width:0}.heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px}
+h2{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:#a6b9c9;margin:0;font-weight:650}.subtle{color:#73899b;font-size:11px}
+.video{display:block;width:100%;aspect-ratio:848/530;object-fit:contain;background:#080e16;border-radius:5px}
+.meta{font-size:11px;color:#839aab;margin-top:8px;line-height:1.5;overflow-wrap:anywhere}.mapping{margin-top:20px}.mapping iframe{display:block;width:100%;height:80vh;min-height:600px;border:1px solid #26394b;border-radius:8px}
+.cell-panel,.robot-panel{min-width:0}.cell-panel{margin-top:20px}.cell-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 24px;max-height:280px;overflow:auto;padding-right:6px}.cell-group{border-top:1px solid #263744;padding:10px 0}.cell-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:650}.count{font-size:12px;color:#8ee1c1;font-variant-numeric:tabular-nums}.object-row{display:grid;grid-template-columns:50px 1fr;gap:8px;padding:7px 0 0;font-size:12px;line-height:1.45}.object-id{color:#d5e5ef;font-weight:600}.object-detail{color:#98adbd;font-variant-numeric:tabular-nums}.object-detail span{display:block}.state-live{color:#8ee1c1}.state-stale{color:#d5ae79}.empty{color:#72899b;font-size:12px;padding:7px 0}
+.robot-state{font-size:18px;font-weight:700;color:#8ee1c1;margin:0 0 12px}.robot-state.error{color:#ff9f8f}.robot-info{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}.robot-info th,.robot-info td{padding:6px 0;border-bottom:1px solid #23333f;vertical-align:top}.robot-info th{text-align:left;font-weight:500;color:#8299aa}.robot-info td{text-align:right;color:#e5eff6}.joints{display:grid;gap:5px;margin-top:12px}.joint{display:grid;grid-template-columns:24px 1fr 46px;gap:7px;align-items:center;font-size:11px;color:#9eb2c1}.track{height:4px;border-radius:4px;background:#263947;overflow:hidden}.fill{height:100%;background:#69d4b2;border-radius:4px}.joint-value{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:1200px){.top{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:800px){body{padding:12px}.top{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.robot-panel{grid-column:1/-1}.mapping iframe{min-height:500px}}
+@media(max-width:480px){.top{grid-template-columns:1fr}.robot-panel{grid-column:auto}}
+</style></head><body>
+<div class="top">
+<section><div class="heading"><h2>Color</h2></div><img class="video" src="/stream/color" alt="카메라 영상 대기 중"><div id="camera" class="meta"></div></section>
+<section><div class="heading"><h2>Depth</h2></div><img class="video" src="/stream/depth" alt="깊이 영상 대기 중"><div class="meta">검정색은 유효하지 않은 깊이입니다</div></section>
+<section><div class="heading"><h2>Detection</h2></div><img class="video" src="/stream/segmentation" alt="검출 결과 대기 중"><div class="meta">객체별 마스크 · 박스 · ID · score</div></section>
+<section class="robot-panel"><div class="heading"><h2>Robot state</h2></div><div id="robot-state" class="robot-state">대기 중</div><table class="robot-info"><tbody id="robot"></tbody></table><div id="joints" class="joints"></div></section>
 </div>
-<div class="views scenes"><section><canvas class="scene" id="scene" width="848" height="530"></canvas><div class="meta">카메라 시점 · X 빨강 / Y 초록 / Z 파랑</div></section>
-<section><canvas class="scene" id="scene-side" width="848" height="530"></canvas><div class="meta">카메라 기준 Y +500 mm / Z +500 mm · −Y 방향</div></section>
-</div>
-<div class="grid"><section class="card"><h2>ROBOT STATUS</h2><div class="tablewrap"><table><tbody id="robot"></tbody></table></div><h2 style="margin-top:22px">JOINT ANGLES · deg</h2><div id="joints" class="bars"></div><small>막대는 ±180° 기준 크기 (연속 각도는 180°를 넘을 수 있음)</small></section>
-<section class="card wide"><h2>TRACK BUFFER · SELECTED OBJECT</h2><div class="subgrid"><div class="tablewrap"><table><tbody id="object"></tbody></table></div><div><h2>TRANSFORM · BASE → OBJECT</h2><div class="tablewrap"><table class="matrix"><thead><tr><th></th><th>X</th><th>Y</th><th>Z</th><th>위치 m</th></tr></thead><tbody id="matrix"></tbody></table></div></div></div></section></div>
+<section class="cell-panel"><div class="heading"><h2>셀별 객체</h2><span id="object-total" class="subtle"></span></div><div id="cell-list" class="cell-list"><div class="empty">객체 정보 대기 중</div></div></section>
+<div class="mapping"><iframe src="/mapping/" title="매핑 뷰어"></iframe></div>
 <script>
-let data=null;
-function drawScene(canvas,side){const ctx=canvas.getContext('2d');ctx.fillStyle='#080f18';ctx.fillRect(0,0,848,530);if(!data)return;let pts=data.points||[], cam=data.camera_pose, obj=data.object.valid?data.object.pose:null;
-if(!cam){ctx.fillStyle='#ffb694';ctx.fillText('Waiting for a robot pose at the depth timestamp',15,25);return}
-// Orthographic camera view: keep the camera origin and scale fixed across frames.
-let origin=cam.slice(0,3).map(r=>r[3]+(side ? 0.5*(r[1]+r[2]) : 0)),right=cam.slice(0,3).map(r=>r[0]),up=cam.slice(0,3).map(r=>side?-r[2]:-r[1]);
-const scale=300; // pixels per metre
-function project(p){let q=p.map((v,i)=>v-origin[i]);return [424+scale*q.reduce((a,v,i)=>a+v*right[i],0),265-scale*q.reduce((a,v,i)=>a+v*up[i],0)]}
-ctx.fillStyle='#6cc3bc';for(let p of pts){let [x,y]=project(p);ctx.fillRect(x,y,1.5,1.5)}
-function axes(m,label){let o=m.slice(0,3).map(r=>r[3]),a=project(o);['#ff6262','#62df85','#6a9dff'].forEach((color,i)=>{let end=o.map((v,j)=>v+.1*m[j][i]),b=project(end);ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()});ctx.fillStyle='#fff';ctx.fillText(label,a[0]+4,a[1]-4)}
-axes([[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],'BASE');if(cam)axes(cam,'CAMERA');if(obj)axes(obj,'OBJECT '+data.object.tracker_id);
-}
-function draw(){drawScene(document.querySelector('#scene'),false);drawScene(document.querySelector('#scene-side'),true)}
 const n=(x,d=3)=>Number.isFinite(x)?x.toFixed(d):'—';
-function rows(id,items){let body=document.querySelector(id);body.replaceChildren();for(const [label,value] of items){let tr=document.createElement('tr');for(const [tag,text] of [['th',label],['td',value]]){let cell=document.createElement(tag);cell.textContent=text;tr.appendChild(cell)}body.appendChild(tr)}}
-function updateUI(){let c=data.camera,o=data.object,r=data.robot,states={0:'Idle',2:'Servoing',3:'Picking',4:'Placing',5:'Error'};document.querySelector('#camera').textContent=c?`Frame ${c.sequence_id}  ·  중앙 깊이 ${c.center_depth_mm} mm  ·  Color ${c.timestamp_color} µs  ·  Depth ${c.timestamp_depth} µs`:'카메라 대기 중';
-let age=t=>t?`${n((data.now_us-t)/1000,0)} ms`:'—',vec=(v,unit)=>v?v.map(x=>n(x)).join('  /  ')+' '+unit:'—';
-rows('#robot',[['상태',`${states[data.state]||'Unknown'} (${data.state})`],['프레임 / 데이터 경과',r?`${r.sequence_id} / ${age(r.timestamp_us)}`:'대기 중'],['위치 X / Y / Z',vec(r?.position_mm,'mm')],['Roll / Pitch / Yaw',vec(r?.rpy_deg,'deg')],['PC timestamp',r?`${r.timestamp_us} µs`:'—'],['Source timestamp',r?`${r.source_timestamp_ns} ns`:'—']]);
-let bars=document.querySelector('#joints');bars.replaceChildren();for(let i=0;i<6;i++){let x=r?.joints_deg[i],row=document.createElement('div');row.className='barrow';let title=document.createElement('span');title.textContent=`J${i+1}`;let track=document.createElement('div');track.className='track';let fill=document.createElement('div');fill.className='fill';fill.style.width=(Number.isFinite(x)?Math.min(Math.abs(x)/180*100,100):0)+'%';track.appendChild(fill);let value=document.createElement('span');value.className='val';value.textContent=Number.isFinite(x)?n(x,1)+'°':'—';row.append(title,track,value);bars.appendChild(row)}
-rows('#object',[['유효',o.valid?'Yes':'No'],['Tracker ID',String(o.tracker_id)],['프레임',String(o.sequence_id)],['결과 경과',age(o.timestamp_detected)],['영상 timestamp',`${o.timestamp_image} µs`],['검출 timestamp',`${o.timestamp_detected} µs`]]);
-let matrix=document.querySelector('#matrix');matrix.replaceChildren();for(let i=0;i<4;i++){let tr=document.createElement('tr');let th=document.createElement('th');th.textContent=['X','Y','Z',''][i];tr.appendChild(th);for(let j=0;j<4;j++){let td=document.createElement('td');td.textContent=n(o.pose[i][j],5);tr.appendChild(td)}matrix.appendChild(tr)}}
-let previousRefresh=null;
-async function refresh(){const started=performance.now(),interval=previousRefresh===null?null:started-previousRefresh;previousRefresh=started;try{let r=await fetch('/api/snapshot',{cache:'no-store'});if(!r.ok)throw Error(r.status);data=await r.json();document.querySelector('#connection').textContent='● 연결됨';document.querySelector('#connection').className='badge status';updateUI();draw()}catch(e){document.querySelector('#connection').textContent='연결 끊김';document.querySelector('#connection').className='badge bad'}finally{const elapsed=performance.now()-started;document.querySelector('#loop-timing').textContent=`뷰어 갱신 ${n(elapsed,1)} ms · ${interval>0?n(1000/interval,1)+' Hz':'— Hz'}`;setTimeout(refresh,Math.max(0,100-elapsed))}}refresh();
+function rows(id,items){const body=document.querySelector(id);body.replaceChildren();for(const [label,value] of items){const tr=document.createElement('tr');for(const [tag,text] of [['th',label],['td',value]]){const cell=document.createElement(tag);cell.textContent=text;tr.appendChild(cell)}body.appendChild(tr)}}
+function updateRobot(data){const c=data.camera,r=data.robot,states={0:'Idle',2:'Servoing',3:'Picking',4:'Placing',5:'Error',6:'Scanning'};document.querySelector('#camera').textContent=c?`Frame ${c.sequence_id} · 중앙 깊이 ${c.center_depth_mm} mm`:'카메라 대기 중';const state=document.querySelector('#robot-state');state.textContent=states[data.state]||`Unknown (${data.state})`;state.classList.toggle('error',data.state===5);const vec=(v,unit)=>v?v.map(x=>n(x,1)).join(' / ')+' '+unit:'—';rows('#robot',[['위치 X / Y / Z',vec(r?.position_mm,'mm')],['Roll / Pitch / Yaw',vec(r?.rpy_deg,'deg')]]);const bars=document.querySelector('#joints');bars.replaceChildren();for(let i=0;i<6;i++){const x=r?.joints_deg[i],row=document.createElement('div');row.className='joint';const title=document.createElement('span');title.textContent=`J${i+1}`;const track=document.createElement('div');track.className='track';const fill=document.createElement('div');fill.className='fill';fill.style.width=(Number.isFinite(x)?Math.min(Math.abs(x)/180*100,100):0)+'%';track.appendChild(fill);const value=document.createElement('span');value.className='joint-value';value.textContent=Number.isFinite(x)?n(x,1)+'°':'—';row.append(title,track,value);bars.appendChild(row)}}
+function renderCells(regions,objects){const container=document.querySelector('#cell-list');container.replaceChildren();const ids=[...new Set(regions.map(r=>r.id))].sort((a,b)=>a-b);const known=new Set(ids);const groups=ids.map(id=>({label:`셀 ${id}`,items:objects.filter(o=>o.picking_cell_id===id)}));const unassigned=objects.filter(o=>o.picking_cell_id==null||!known.has(o.picking_cell_id));if(unassigned.length)groups.push({label:'셀 미지정',items:unassigned});document.querySelector('#object-total').textContent=`총 ${objects.length}개 · 유지 중인 객체 포함`;if(!groups.length){const el=document.createElement('div');el.className='empty';el.textContent='저장된 셀이 없습니다';container.appendChild(el);return}for(const group of groups){const block=document.createElement('div');block.className='cell-group';const head=document.createElement('div');head.className='cell-head';const title=document.createElement('span');title.textContent=group.label;const count=document.createElement('span');count.className='count';count.textContent=`${group.items.length}개`;head.append(title,count);block.appendChild(head);if(!group.items.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='객체 없음';block.appendChild(empty)}for(const o of group.items){const row=document.createElement('div');row.className='object-row';const id=document.createElement('div');id.className='object-id';id.textContent=`ID ${o.object_id}`;const detail=document.createElement('div');detail.className='object-detail';const xyz=document.createElement('span');xyz.textContent=`XYZ ${o.center_m.map(v=>n(v,2)).join(' / ')} m`;const status=document.createElement('span');status.className=o.observed?'state-live':'state-stale';status.textContent=o.observed?'검출됨':'미검출 · 마지막 위치';detail.append(xyz,status);row.append(id,detail);block.appendChild(row)}container.appendChild(block)}}
+async function refreshRobot(){try{const response=await fetch('/api/snapshot',{cache:'no-store'});if(!response.ok)throw Error('robot');updateRobot(await response.json())}catch(e){document.querySelector('#robot-state').textContent='데이터 대기 중'}finally{setTimeout(refreshRobot,250)}}
+async function refreshCells(){try{const [cells,objects]=await Promise.all([fetch('/mapping/picking-cells',{cache:'no-store'}),fetch('/mapping/objects/summary',{cache:'no-store'})]);if(!cells.ok||!objects.ok)throw Error('map');const [regionData,objectData]=await Promise.all([cells.json(),objects.json()]);renderCells(regionData.regions,objectData)}catch(e){document.querySelector('#cell-list').textContent='객체 정보를 불러오지 못했습니다';document.querySelector('#object-total').textContent=''}finally{setTimeout(refreshCells,500)}}refreshRobot();refreshCells();
 </script></body></html>"""
 
 
@@ -189,10 +131,62 @@ def main():
     args = parser.parse_args()
     shm = system_shm_py.SystemShm(args.shm_name, False, "WebViewer")
     camera, robot, state, track = shm.camera(), shm.pose(), shm.state(), shm.track()
+    mapping_backend = MappingViewerBackend(shm)
 
     class Handler(BaseHTTPRequestHandler):
+        def proxy_mapping(self, method):
+            path = urlsplit(self.path).path.removeprefix('/mapping')
+            allowed_get = {'/frame', '/points', '/pose', '/objects', '/objects/summary', '/mapping-mode', '/picking-cells', '/cells'}
+            allowed_post = {'/mapping-mode', '/picking-cells', '/cells', '/command/reset', '/command/save', '/command/export-stl'}
+            if path not in (allowed_get if method == 'GET' else allowed_post):
+                self.send_error(404)
+                return
+            if method == 'POST':
+                origin = self.headers.get('Origin')
+                if origin and origin != f"http://{self.headers.get('Host', '')}":
+                    self.send_error(403)
+                    return
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                except ValueError:
+                    self.send_error(400)
+                    return
+                if length < 0 or length > 65536:
+                    self.send_error(400)
+                    return
+                data = self.rfile.read(length)
+            else:
+                data = None
+            try:
+                status, kind, body = mapping_backend.handle(method, path, data or b'')
+            except (OSError, ValueError, KeyError):
+                status, kind, body = 503, 'text/plain; charset=utf-8', '매핑 모듈 연결 대기 중'.encode()
+            self.send_response(status)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            if self.path.startswith('/mapping/'):
+                self.proxy_mapping('POST')
+            else:
+                self.send_error(404)
+
         def do_GET(self):
             try:
+                if self.path == '/mapping/':
+                    body = Path(__file__).with_name('mapping_viewer.html').read_bytes()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path.startswith('/mapping/'):
+                    self.proxy_mapping('GET')
+                    return
                 if self.path == "/stream/segmentation":
                     self.send_response(200)
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")

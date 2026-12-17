@@ -1,7 +1,10 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python/module_mapping"))
+
 import struct
 import tempfile
 import unittest
-from pathlib import Path
 import numpy as np
 from stl_export import export_stl
 

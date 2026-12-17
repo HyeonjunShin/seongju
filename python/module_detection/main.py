@@ -68,7 +68,7 @@ def main():
     parser.add_argument(
         "--model",
         type=Path,
-        default=Path(__file__).with_name("melon_convnext_small_fp16_rgb.onnx"),
+        default=Path("/media/uon/EXT_SSD/model/onnx/pipeline_848_fp32.onnx"),
     )
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="cuda")
     parser.add_argument(
@@ -131,6 +131,7 @@ def run_detection(camera, robot, state, track_buffer, detector, tracker, continu
                 np.asarray([obj.score for obj in objects], dtype=np.float32),
                 np.asarray([obj.bbox for obj in objects], dtype=np.float32).reshape(-1, 4),
                 np.asarray([obj.mask for obj in objects], dtype=np.uint8).reshape(-1, 530, 848),
+                np.asarray([obj.occluded for obj in objects], dtype=np.uint8),
             )
             clouds = []
             robot_sample = robot.read_at(frame.timestamp_depth)

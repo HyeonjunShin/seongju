@@ -26,22 +26,17 @@ def test_snapshot_exposes_shared_data_and_handles_missing_robot():
     assert viewer.encode_frame(frame, 'depth').startswith(b'\xff\xd8')
 
 
-def test_snapshot_builds_camera_frame_point_cloud():
+def test_snapshot_omits_replaced_point_cloud():
     class Buffer:
         def __init__(self, value): self.value = value
         def read(self): return self.value
-        def read_at(self, timestamp):
-            assert timestamp == 102
-            return SimpleNamespace(pose=SimpleNamespace(x=0, y=0, z=0, a=0, b=0, c=0))
     depth = np.zeros((530, 848), np.uint16)
-    depth[0, 0] = 1000
     frame = SimpleNamespace(sequence_id=3, timestamp_color=101, timestamp_depth=102, depth=depth)
     obj = SimpleNamespace(sequence_id=3, timestamp_image=102, timestamp_detected=104,
                           tracker_id=-1, valid=False, pose=np.zeros((4, 4)))
     data = viewer.snapshot(Buffer(frame), Buffer(None), Buffer(2), Buffer(obj))
-    assert len(data['points']) == 1
-    assert np.isfinite(data['points']).all()
-    np.testing.assert_allclose(data['camera_pose'], viewer.T_FLANGE_CAMERA)
+    assert 'points' not in data and 'camera_pose' not in data
+    assert 'src="/mapping/"' in viewer.HTML
 
 
 def test_segmentation_visualizes_masks_and_labels():

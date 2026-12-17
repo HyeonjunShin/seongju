@@ -1,3 +1,7 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python/module_mapping"))
+
 import unittest
 import numpy as np
 import torch
@@ -15,7 +19,6 @@ class GPUMapTest(unittest.TestCase):
         distortion = np.array([-.0338431, .0365947, -.000509794, .000362439, -.0127204])
         depth = np.full((530, 848), 800, np.uint16)
         rgb = np.full((530, 848, 3), 100, np.uint8)
-        dynamic = np.zeros((530, 848), np.uint8)
         centers = np.array([[0, 0, .8], [1.84, 0, .8]], np.float32)
         grids = [OccupancyMap((0, 0, 0), (.2, .1, .1), .1),
                  GPUOccupancyMap((0, 0, 0), (.2, .1, .1), .1, device='cpu')]
@@ -23,9 +26,35 @@ class GPUMapTest(unittest.TestCase):
             grids.append(GPUOccupancyMap((0, 0, 0), (.2, .1, .1), .1, device='cuda'))
         for grid in grids:
             grid.centers = torch.from_numpy(centers.copy()).to(grid.device) if isinstance(grid, GPUOccupancyMap) else centers.copy()
-            grid.update(1, depth, rgb, dynamic, np.eye(4), k, distortion)
+            grid.update(1, depth, rgb, np.eye(4), k, distortion)
             counts = grid.count.cpu().numpy() if isinstance(grid, GPUOccupancyMap) else grid.count
             self.assertEqual(counts.ravel().tolist(), [1, 0])
+
+    def test_unobserved_voxels_fade_only_in_camera_range(self):
+        centers = np.array([[0., 0., .6], [0., 0., .75], [0., 0., 1.1], [2., 0., .6]], np.float32)
+        depth = np.array([[600]], np.uint16)
+        rgb = np.zeros((1, 1, 3), np.uint8)
+        grids = [OccupancyMap((0, 0, 0), (.4, .1, .1), .1),
+                 GPUOccupancyMap((0, 0, 0), (.4, .1, .1), .1, device='cpu')]
+        if torch.cuda.is_available():
+            grids.append(GPUOccupancyMap((0, 0, 0), (.4, .1, .1), .1, device='cuda'))
+        for grid in grids:
+            tensor = isinstance(grid, GPUOccupancyMap)
+            grid.centers = torch.from_numpy(centers.copy()).to(grid.device) if tensor else centers.copy()
+            grid.log_odds[...] = 2.
+            grid.update(1, depth, rgb, np.eye(4), np.eye(3), np.zeros(5), decay=.05)
+            values = grid.log_odds.cpu().numpy().ravel() if tensor else grid.log_odds.ravel()
+            self.assertGreater(values[0], 2.)  # newly observed surface
+            self.assertLess(values[1], 2.)  # inside FOV, hidden by surface
+            self.assertGreater(values[1], 0.)
+            self.assertEqual(values[2], 2.)  # beyond depth range
+            self.assertEqual(values[3], 2.)  # outside FOV
+            previous = values.copy()
+            grid.update(2, np.zeros_like(depth), rgb, np.eye(4), np.eye(3), np.zeros(5), decay=.05)
+            values = grid.log_odds.cpu().numpy().ravel() if tensor else grid.log_odds.ravel()
+            np.testing.assert_array_equal(values, previous)  # missing depth preserves confidence
+            self.assertEqual(values[2], 2.)
+            self.assertEqual(values[3], 2.)
 
     def test_cpu_and_tensor_implementation_agree(self):
         args = ((-.2, -.2, .4), (.2, .2, 1.2), .05)
@@ -36,14 +65,12 @@ class GPUMapTest(unittest.TestCase):
         rng = np.random.default_rng(4)
         depth = np.full((32, 32), 800, np.uint16)
         color = rng.integers(0, 256, (32, 32, 3), dtype=np.uint8)
-        mask = np.zeros((32, 32), np.uint8)
-        mask[12:16, 12:16] = 1
         for seq in (1, 2):
             for grid in (cpu, gpu):
-                grid.update(seq, depth, color, mask, np.eye(4), k, distortion)
+                grid.update(seq, depth, color, np.eye(4), k, distortion)
         for name in ('log_odds', 'count', 'rgb', 'weight'):
             np.testing.assert_allclose(getattr(cpu, name), getattr(gpu, name).cpu().numpy(), atol=1e-4)
-        self.assertFalse(gpu.update(2, depth, color, mask, np.eye(4), k, distortion))
+        self.assertFalse(gpu.update(2, depth, color, np.eye(4), k, distortion))
 
     @unittest.skipUnless(torch.cuda.is_available(), 'CUDA not available')
     def test_cuda_matches_cpu_tensor(self):
@@ -51,9 +78,8 @@ class GPUMapTest(unittest.TestCase):
         cpu, cuda = GPUOccupancyMap(*args, device='cpu'), GPUOccupancyMap(*args, device='cuda')
         depth = np.full((4, 4), 800, np.uint16)
         color = np.full((4, 4, 3), 100, np.uint8)
-        mask = np.zeros((4, 4), np.uint8)
         for grid in (cpu, cuda):
-            grid.update(1, depth, color, mask, np.eye(4), np.eye(3), np.zeros(5))
+            grid.update(1, depth, color, np.eye(4), np.eye(3), np.zeros(5))
         for name in ('log_odds', 'count', 'rgb', 'weight'):
             np.testing.assert_allclose(getattr(cpu, name), getattr(cuda, name).cpu().numpy(), atol=1e-4)
 

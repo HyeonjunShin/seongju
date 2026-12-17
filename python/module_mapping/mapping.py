@@ -49,23 +49,20 @@ class OccupancyMap:
         sequence,
         depth,
         rgb,
-        dynamic,
         base_camera,
         k,
         distortion,
-        min_depth=0.4,
-        max_depth=0.8,
+        min_depth=0.0,
+        max_depth=1.0,
         epsilon=None,
+        decay=0.0,
     ):
+        if not 0 <= decay <= 1:
+            raise ValueError('decay must be between 0 and 1')
         if sequence <= self.last_sequence:
             return False
         self.last_sequence = sequence
         epsilon = self.epsilon if epsilon is None else epsilon
-        dynamic = dynamic.astype(bool)
-        expanded = cv2.dilate(
-            dynamic.astype(np.uint8), np.ones((5, 5), np.uint8)
-        ).astype(bool)
-        boundary = expanded & ~dynamic
         inverse = np.linalg.inv(base_camera)
         rotation, translation = inverse[:3, :3], inverse[:3, 3]
         flat_l, flat_n = self.log_odds.ravel(), self.count.ravel()
@@ -76,7 +73,7 @@ class OccupancyMap:
         for start in range(0, len(self.centers), 200000):
             p = self.centers[start : start + 200000] @ rotation.T + translation
             z = p[:, 2]
-            valid = ((z > 0) & (p[:, 0] >= xmin*z) & (p[:, 0] <= xmax*z)
+            valid = ((z > 0) & (z <= max_depth + max(epsilon, 0.0)) & (p[:, 0] >= xmin*z) & (p[:, 0] <= xmax*z)
                      & (p[:, 1] >= ymin*z) & (p[:, 1] <= ymax*z))
             idx = np.flatnonzero(valid)
             if not len(idx):
@@ -93,11 +90,18 @@ class OccupancyMap:
             idx, uv, points = idx[valid], uv[valid], points[valid]
             u, v = uv[:, 0], uv[:, 1]
             measured = depth[v, u].astype(np.float32) * 0.001
-            valid = (measured >= min_depth) & (measured <= max_depth) & ~boundary[v, u]
+            valid = (measured > 0) & (measured >= min_depth) & (measured <= max_depth)
             delta = measured - points[:, 2]
             free = valid & (delta > epsilon)
-            hit = valid & (np.abs(delta) <= epsilon) & ~dynamic[v, u]
+            hit = valid & (np.abs(delta) <= epsilon)
             selected = free | hit
+            if decay:
+                stale = ~selected & (measured > 0) & (points[:, 2] >= min_depth) & (points[:, 2] <= max_depth)
+                stale_ids = start + idx[stale]
+                flat_l[stale_ids] *= 1 - decay
+                cleared_stale = stale_ids[flat_l[stale_ids] < np.log(0.7 / 0.3)]
+                flat_c[cleared_stale] = 0
+                flat_w[cleared_stale] = 0
             ids = start + idx[selected]
             if not len(ids):
                 continue

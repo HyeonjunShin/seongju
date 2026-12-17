@@ -6,10 +6,14 @@
 
 #include "buffer_test.hpp"
 #include "buffer_frame.hpp"
-#include "buffer_pose.hpp"
-#include "buffer_state.hpp"
+#include "buffer_robot_pose.hpp"
+#include "buffer_robot_state.hpp"
 #include "buffer_object.hpp"
-#include "buffer_map.hpp"
+#include "buffer_map_static.hpp"
+#include "buffer_map_picking_cell.hpp"
+#include "buffer_map_dynamic.hpp"
+#include "buffer_map_control.hpp"
+#include "buffer_map_view.hpp"
 
 namespace bip = boost::interprocess;
 
@@ -21,6 +25,10 @@ struct SystemData{
     SharedStateSlot stateData;
     SharedTrackSlot objectData;
     SharedMapSlot mapData;
+    PickingCellSlot pickingCellData;
+    ObjectSlot mappedObjectData;
+    MappingControlSlot mappingControl;
+    MapViewSlot mapView;
 };
 
 class SystemShm{
@@ -111,6 +119,11 @@ public:
     MapBuffer map(){
         return MapBuffer(&data_->mapData);
     }
+
+    PickingCellBuffer picking_cells(){ return PickingCellBuffer(&data_->pickingCellData); }
+    ObjectBuffer objects(){ return ObjectBuffer(&data_->mappedObjectData); }
+    MappingControlBuffer mapping_control(){ return MappingControlBuffer(&data_->mappingControl); }
+    MapViewBuffer map_view(){ return MapViewBuffer(&data_->mapView); }
 
     ~SystemShm() {
     }

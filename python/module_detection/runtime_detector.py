@@ -217,6 +217,7 @@ class Detector:
             if backend == "tensorrt":
                 self.session.disable_fallback()
             self.rgb_input = [i.name for i in self.session.get_inputs()] == ["rgb"]
+            self.pipeline_input = self.rgb_input and len(self.session.get_inputs()[0].shape) == 4
             if cuda and "CUDAExecutionProvider" not in self.session.get_providers():
                 raise RuntimeError(
                     "CUDA session creation failed; refusing silent CPU fallback"
@@ -253,6 +254,18 @@ class Detector:
 
     def detect(self, color_img):
         """Input RGB uint8 HWC; return all retained instances in ORIGINAL camera coordinates."""
+        if getattr(self, "pipeline_input", False):
+            if not isinstance(color_img, np.ndarray) or color_img.dtype != np.uint8 or color_img.shape != (530, 848, 3):
+                raise ValueError("Pipeline model requires uint8 RGB shape (530,848,3)")
+            names = ["boxes_xyxy", "scores", "classes", "occlusion_probability", "occlusion", "masks"]
+            boxes, scores, _classes, probs, occluded, masks = self.session.run(
+                names, {"rgb": np.ascontiguousarray(color_img[None])}
+            )
+            return [
+                Instance(float(score), box, mask, float(prob), bool(occ))
+                for box, score, mask, prob, occ in zip(boxes, scores, masks, probs, occluded)
+                if np.isfinite(score) and score > 0 and score >= self.conf_threshold
+            ]
         if getattr(self, "rgb_input", False):
             if (
                 not isinstance(color_img, np.ndarray)

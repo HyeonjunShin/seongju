@@ -1,5 +1,4 @@
 """Vectorized GPU occupancy mapping using the existing PyTorch installation."""
-import cv2
 import numpy as np
 import torch
 from mapping import camera_ray_bounds
@@ -23,18 +22,16 @@ class GPUOccupancyMap:
         self.last_sequence = 0
 
     @torch.no_grad()
-    def update(self, sequence, depth, rgb, dynamic, base_camera, k, distortion, min_depth=.4, max_depth=.8, epsilon=None):
+    def update(self, sequence, depth, rgb, base_camera, k, distortion, min_depth=0., max_depth=1.0, epsilon=None, decay=0.):
+        if not 0 <= decay <= 1:
+            raise ValueError('decay must be between 0 and 1')
         if sequence <= self.last_sequence:
             return False
         epsilon = self.epsilon if epsilon is None else epsilon
         if np.asarray(distortion).size != 5:
             raise ValueError('Expected five Brown-Conrady distortion coefficients')
-        expanded = cv2.dilate(dynamic.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-        boundary = expanded & ~dynamic.astype(bool)
         d = torch.as_tensor(depth.astype(np.float32) * .001, device=self.device)
         c = torch.as_tensor(rgb, device=self.device)
-        mask = torch.as_tensor(dynamic.astype(bool), device=self.device)
-        boundary = torch.as_tensor(boundary, device=self.device)
         inverse = torch.as_tensor(np.linalg.inv(base_camera), dtype=torch.float64, device=self.device)
         p = self.centers.to(torch.float64) @ inverse[:3, :3].T + inverse[:3, 3]
         z = p[:, 2]
@@ -54,15 +51,21 @@ class GPUOccupancyMap:
         inside = (u >= 0) & (u < depth.shape[1]) & (v >= 0) & (v < depth.shape[0])
         ids, p, u, v = ids[inside], p[inside], u[inside], v[inside]
         measured = d[v, u]
-        valid = (measured >= min_depth) & (measured <= max_depth) & ~boundary[v, u]
+        valid = (measured > 0) & (measured >= min_depth) & (measured <= max_depth)
         delta = measured.to(torch.float64) - p[:, 2]
         free = valid & (delta > epsilon)
-        hit = valid & (torch.abs(delta) <= epsilon) & ~mask[v, u]
+        hit = valid & (torch.abs(delta) <= epsilon)
         selected = free | hit
         selected_ids = ids[selected]
         hit_ids = ids[hit]
         log, count = self.log_odds.view(-1), self.count.view(-1)
         colors, weights = self.rgb.view(-1, 3), self.weight.view(-1)
+        if decay:
+            stale_ids = ids[~selected & (measured > 0) & (p[:, 2] >= min_depth) & (p[:, 2] <= max_depth)]
+            log[stale_ids] *= 1 - decay
+            cleared_stale = stale_ids[log[stale_ids] < np.log(.7 / .3)]
+            colors[cleared_stale] = 0
+            weights[cleared_stale] = 0
         log[selected_ids] = torch.clamp(log[selected_ids] + torch.where(hit[selected], .85, -.85), -4, 4)
         count[selected_ids] = torch.clamp(count[selected_ids] + 1, max=np.iinfo(np.uint32).max)
         old_weight = weights[hit_ids]

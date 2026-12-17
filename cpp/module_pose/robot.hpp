@@ -1,5 +1,5 @@
 #pragma once
-#include "buffer_pose.hpp"
+#include "buffer_robot_pose.hpp"
 #include <boost/crc.hpp>
 #include <arpa/inet.h>
 #include <sys/socket.h>

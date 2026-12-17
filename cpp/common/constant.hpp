@@ -21,6 +21,14 @@ namespace MapConfigs {
     inline constexpr size_t SIZE_X = cells(0);
     inline constexpr size_t SIZE_Y = cells(1);
     inline constexpr size_t SIZE_Z = cells(2);
+
+    inline constexpr size_t MAX_NUM_PICKING_CELL_POINTS = 20;
+    inline constexpr size_t MAX_NUM_PICKING_CELLS = 3;
+
+    inline constexpr size_t MAX_NUM_OBJECT_CELL_POINTS = 100;
+    inline constexpr size_t MAX_NUM_OBJECTS = 100;
+    inline constexpr size_t MAX_NUM_OBJECT_VOXELS = 8192;
+
 }
 
 namespace ShmConfigs {
@@ -28,7 +36,7 @@ namespace ShmConfigs {
     inline constexpr size_t COLOR_SIZE = CameraConfigs::WIDTH * CameraConfigs::HEIGHT * 3;
     inline constexpr size_t DEPTH_SIZE = CameraConfigs::WIDTH * CameraConfigs::HEIGHT;
     inline constexpr size_t SLOT_COUNT = 4;
-    inline constexpr size_t MAX_OBJECTS = 20;
+    inline constexpr size_t MAX_OBJECTS = 100;
     inline constexpr size_t POSE_COUNT = 100;
     inline constexpr size_t MAX_TRACKED_OBJECTS = 20;
 
@@ -51,7 +59,7 @@ namespace ShmConfigs {
         uint32_t object_count;                 // number of detected objects
         struct Object {
             double TF[4][4];                   // transformation matrix, translation based on the robot coordinates [m]
-        } objects[MAX_OBJECTS];                // maximum 20 objects
+        } objects[MAX_OBJECTS];                // maximum 100 objects
     };
 
     struct alignas(8) TrackedObject {

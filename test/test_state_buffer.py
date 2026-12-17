@@ -70,6 +70,17 @@ if (first, second) != (5, 5):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(state.read(), 5)
 
+    def test_named_robot_states_and_scanning(self):
+        state = self.owner.state()
+        state.write(system_shm_py.RobotState.Scanning)
+        self.assertEqual(state.read(), 6)
+        self.assertEqual(state.read_enum(), system_shm_py.RobotState.Scanning)
+        state.write(system_shm_py.RobotState.Idle)
+        self.assertEqual(state.read(), 0)
+        with self.assertRaises(ValueError):
+            state.write(1)
+        self.assertEqual(state.read(), 0)
+
     def test_buffer_keeps_mapping_alive(self):
         state = self.owner.state()
         state.write(3)

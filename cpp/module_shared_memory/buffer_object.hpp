@@ -17,6 +17,7 @@ struct Segmentation {
     int64_t tracker_ids[ShmConfigs::MAX_OBJECTS]{};
     float scores[ShmConfigs::MAX_OBJECTS]{};
     float bboxes[ShmConfigs::MAX_OBJECTS][4]{};
+    uint8_t occluded[ShmConfigs::MAX_OBJECTS]{};
     uint8_t masks[ShmConfigs::MAX_OBJECTS][CameraConfigs::HEIGHT][CameraConfigs::WIDTH]{};
 };
 
@@ -54,7 +55,7 @@ public:
 
     void write_segmentation(uint64_t sequence, uint64_t timestamp, size_t count,
                             const int64_t* ids, const float* scores,
-                            const float* bboxes, const uint8_t* masks) {
+                            const float* bboxes, const uint8_t* masks, const uint8_t* occluded) {
         if (count > ShmConfigs::MAX_OBJECTS) throw std::invalid_argument("too many objects");
         bip::scoped_lock<bip::interprocess_mutex> lock(data_->mutex);
         auto& result = data_->segmentation;
@@ -66,6 +67,7 @@ public:
             std::memcpy(result.scores, scores, count * sizeof(float));
             std::memcpy(result.bboxes, bboxes, count * sizeof(result.bboxes[0]));
             std::memcpy(result.masks, masks, count * sizeof(result.masks[0]));
+            std::memcpy(result.occluded, occluded, count);
         }
     }
 

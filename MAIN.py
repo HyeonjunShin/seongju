@@ -11,6 +11,7 @@ SHM_NAME = "system_shm"
 CAMERA_BIN = "./build/cpp/module_camera/camera"
 ROBOT_BIN = "./build/cpp/module_pose/robot"
 DETECTION_SCRIPT = "./python/module_detection/main.py"
+MAPPING_SCRIPT = "./python/module_mapping/main.py"
 
 PRESET_PATH = "resources/gemini355_settings.json"
 
@@ -76,11 +77,35 @@ def launch_detection_process(shm_name: str) -> subprocess.Popen:
     return proc
 
 
+def launch_mapping_process(shm_name: str) -> subprocess.Popen:
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            str(MAPPING_SCRIPT),
+            "--shm-name",
+            shm_name,
+        ]
+    )
+
+    def cleanup():
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    atexit.register(cleanup)
+    return proc
+
+
 def main():
     shm = system_shm_py.SystemShm(SHM_NAME, True, "Supervisor")
     cam_proc = launch_camera_process(SHM_NAME, PRESET_PATH)
     robot_proc = launch_robot_process(SHM_NAME)
     detection_proc = launch_detection_process(SHM_NAME)
+    mapping_proc = launch_mapping_process(SHM_NAME)
 
     try:
         while True:
@@ -90,6 +115,9 @@ def main():
                 raise RuntimeError("Robot process terminated unexpectedly!")
             if detection_proc.poll() is not None:
                 raise RuntimeError("Detection process terminated unexpectedly!")
+            if mapping_proc.poll() is not None:
+                raise RuntimeError("mapping process terminated unexpectedly!")
+
             time.sleep(0.1)
     except KeyboardInterrupt:
         pass
