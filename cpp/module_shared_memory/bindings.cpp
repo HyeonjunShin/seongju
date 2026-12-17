@@ -165,6 +165,40 @@ PYBIND11_MODULE(system_shm_py, m) {
 
 
     // ------------------------------------
+    // MapBuffer
+    // ------------------------------------
+    py::enum_<VoxelState>(m, "VoxelState")
+        .value("Unknown", VoxelState::Unknown)
+        .value("Free", VoxelState::Free)
+        .value("Occupied", VoxelState::Occupied);
+
+    py::class_<MapData>(m, "MapData")
+        .def(py::init<>())
+        .def_readwrite("sequence_id", &MapData::sequence_id)
+        .def_readwrite("timestamp_image", &MapData::timestamp_image)
+        .def_property("voxels", [](const MapData& data) {
+            py::array_t<uint8_t> voxels({
+                py::ssize_t{MapConfigs::SIZE_Z}, py::ssize_t{MapConfigs::SIZE_Y},
+                py::ssize_t{MapConfigs::SIZE_X}});
+            std::memcpy(voxels.mutable_data(), data.voxels, sizeof(data.voxels));
+            return voxels;
+        }, [](MapData& data, py::array_t<uint8_t, py::array::c_style | py::array::forcecast> voxels) {
+            if (voxels.ndim() != 3 || voxels.shape(0) != MapConfigs::SIZE_Z ||
+                voxels.shape(1) != MapConfigs::SIZE_Y || voxels.shape(2) != MapConfigs::SIZE_X) {
+                throw py::value_error("voxels must have shape (SIZE_Z, SIZE_Y, SIZE_X)");
+            }
+            std::memcpy(data.voxels, voxels.data(), sizeof(data.voxels));
+        });
+
+    py::class_<MapBuffer>(m, "MapBuffer")
+        .def("read", [](const MapBuffer& buffer) {
+            auto data = std::make_unique<MapData>();
+            buffer.read(*data);
+            return data;
+        })
+        .def("write", &MapBuffer::write, py::arg("map"));
+
+    // ------------------------------------
     // SystemShm
     // ------------------------------------
     py::class_<SystemShm>(m, "SystemShm")
@@ -178,9 +212,6 @@ PYBIND11_MODULE(system_shm_py, m) {
         .def("pose", &SystemShm::pose, py::keep_alive<0, 1>())
         .def("state", &SystemShm::state, py::keep_alive<0, 1>())
         .def("track", &SystemShm::track, py::keep_alive<0, 1>())
-        .def(
-            "camera",
-            &SystemShm::camera,
-            py::keep_alive<0, 1>()
-        );
+        .def("camera", &SystemShm::camera, py::keep_alive<0, 1>())
+        .def("map", &SystemShm::map, py::keep_alive<0, 1>());
 }

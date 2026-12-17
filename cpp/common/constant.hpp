@@ -7,6 +7,21 @@ namespace CameraConfigs{
     inline constexpr size_t FPS = 60;
 }
 
+namespace MapConfigs {
+    inline constexpr double MIN[] = {0.0, -1.5, -0.6};
+    inline constexpr double MAX[] = {1.5,  1.5,  0.4};
+    inline constexpr double RESOLUTION = 0.01;  // m
+
+    constexpr size_t cells(size_t axis) {
+        return static_cast<size_t>(
+            (MAX[axis] - MIN[axis]) / RESOLUTION + 0.5
+        );
+    }
+
+    inline constexpr size_t SIZE_X = cells(0);
+    inline constexpr size_t SIZE_Y = cells(1);
+    inline constexpr size_t SIZE_Z = cells(2);
+}
 
 namespace ShmConfigs {
     inline constexpr const char* SHM_NAME = "SystemShm";

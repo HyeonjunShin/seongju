@@ -3,13 +3,24 @@
   "model": "plastic_box_gripper2.stl",
   "frames": [
     {
-      "name": "Frame 1",
+      "name": "camera",
       "x": 0.09445,
       "y": -0.0449,
       "z": 0.06003,
       "roll": 35,
       "pitch": 0,
       "yaw": 90,
+      "size": 0.083461,
+      "visible": true
+    },
+    {
+      "name": "suction_cup",
+      "x": 0,
+      "y": 0,
+      "z": 0.355,
+      "roll": 0,
+      "pitch": 0,
+      "yaw": 0,
       "size": 0.083461,
       "visible": true
     }

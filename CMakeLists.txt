@@ -13,5 +13,13 @@ if(BUILD_SYSTEM_SHM_WHEEL)
     return()
 endif()
 
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_CLOUD_CLIENT OFF CACHE BOOL "" FORCE)
+set(BUILD_PYTHON_MODULE OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(third_party/ruckig)
+
 add_subdirectory(third_party)
 add_subdirectory(cpp)
+

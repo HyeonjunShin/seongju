@@ -8,11 +8,9 @@ import time
 from pathlib import Path
 
 SHM_NAME = "system_shm"
-# CAMERA_BIN = "build/cpp/module_camera/camera"
-# ROBOT_BIN = "build/cpp/module_robot/robot"
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CAMERA_BIN = str(PROJECT_ROOT / "build/cpp/module_camera/camera")
-ROBOT_BIN = str(PROJECT_ROOT / "build/cpp/module_pose/robot")
+CAMERA_BIN = "./build/cpp/module_camera/camera"
+ROBOT_BIN = "./build/cpp/module_pose/robot"
+DETECTION_SCRIPT = "./python/module_detection/main.py"
 
 PRESET_PATH = "resources/gemini355_settings.json"
 
@@ -53,9 +51,6 @@ def launch_robot_process(shm_name: str) -> subprocess.Popen:
 
     atexit.register(cleanup)
     return proc
-
-
-DETECTION_SCRIPT = PROJECT_ROOT / "python/module_detection/main.py"
 
 
 def launch_detection_process(shm_name: str) -> subprocess.Popen:

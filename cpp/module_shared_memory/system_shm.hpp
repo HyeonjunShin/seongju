@@ -9,6 +9,7 @@
 #include "buffer_pose.hpp"
 #include "buffer_state.hpp"
 #include "buffer_object.hpp"
+#include "buffer_map.hpp"
 
 namespace bip = boost::interprocess;
 
@@ -19,6 +20,7 @@ struct SystemData{
     SharedPoseSlot poseData;
     SharedStateSlot stateData;
     SharedTrackSlot objectData;
+    SharedMapSlot mapData;
 };
 
 class SystemShm{
@@ -104,6 +106,10 @@ public:
 
     TrackerBuffer track(){
         return TrackerBuffer(&data_->objectData);
+    }
+
+    MapBuffer map(){
+        return MapBuffer(&data_->mapData);
     }
 
     ~SystemShm() {
